@@ -335,10 +335,15 @@ function checkPin() {
   const inputPin = pinInput.value.trim();
   const storedPin = loadFromLocal(STORAGE_KEYS.pin, DEFAULT_PIN);
   
+  console.log('Verificando PIN...');
+  
   if (inputPin === storedPin) {
+    console.log('✅ PIN correcto, guardando sesión');
     isLoggedIn = true;
-    saveToLocal(STORAGE_KEYS.isLoggedIn, true);
+    localStorage.setItem('notesAppDefinitiva_isLoggedIn', 'true');
     sessionStorage.setItem(SESSION_KEY, 'true');
+    
+    console.log('localStorage después de login:', localStorage.getItem('notesAppDefinitiva_isLoggedIn'));
     
     document.getElementById('pinScreen').style.display = 'none';
     document.getElementById('mainLayout').style.display = 'grid';
@@ -347,6 +352,7 @@ function checkPin() {
     
     initApp();
   } else {
+    console.log('❌ PIN incorrecto');
     pinMsg.style.display = 'block';
     pinMsg.innerHTML = 'PIN incorrecto.<br><small style="font-size:11px;font-weight:400">Primer acceso desde este dispositivo? Usa: <strong>1234</strong></small>';
     pinInput.value = '';
@@ -355,9 +361,12 @@ function checkPin() {
 }
 
 function logout() {
+  console.log('🚪 Cerrando sesión...');
   isLoggedIn = false;
-  saveToLocal(STORAGE_KEYS.isLoggedIn, false);
+  localStorage.setItem('notesAppDefinitiva_isLoggedIn', 'false');
   sessionStorage.removeItem(SESSION_KEY);
+  
+  console.log('localStorage después de logout:', localStorage.getItem('notesAppDefinitiva_isLoggedIn'));
   
   document.getElementById('pinScreen').style.display = 'flex';
   document.getElementById('mainLayout').style.display = 'none';
@@ -1187,17 +1196,19 @@ document.addEventListener('DOMContentLoaded', async () => {
   console.log('DOM cargado - NotesApp Pro');
   
   // Verificar si hay sesión activa (localStorage + sessionStorage)
-  const wasLoggedIn = loadFromLocal(STORAGE_KEYS.isLoggedIn, false);
+  const wasLoggedInRaw = localStorage.getItem('notesAppDefinitiva_isLoggedIn');
+  const wasLoggedIn = wasLoggedInRaw === 'true' || wasLoggedInRaw === true;
   const sessionActive = sessionStorage.getItem(SESSION_KEY) === 'true';
   
-  console.log('Estado de login guardado:', wasLoggedIn);
+  console.log('localStorage isLoggedIn RAW:', wasLoggedInRaw);
+  console.log('Estado de login guardado (parsed):', wasLoggedIn);
   console.log('Estado de sesión:', sessionActive);
   
-  if (wasLoggedIn === true || sessionActive) {
+  if (wasLoggedIn || sessionActive) {
     // Restaurar sesión sin pedir PIN
-    console.log('Restaurando sesión activa...');
+    console.log('✅ Restaurando sesión activa...');
     isLoggedIn = true;
-    saveToLocal(STORAGE_KEYS.isLoggedIn, true);
+    localStorage.setItem('notesAppDefinitiva_isLoggedIn', 'true');
     sessionStorage.setItem(SESSION_KEY, 'true');
     
     document.getElementById('pinScreen').style.display = 'none';
@@ -1213,7 +1224,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     initApp();
   } else {
     // No hay sesión, mostrar login
-    console.log('No hay sesión activa, mostrando login');
+    console.log('❌ No hay sesión activa, mostrando login');
     setupPinLogin();
   }
   
