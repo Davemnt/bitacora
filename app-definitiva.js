@@ -1186,17 +1186,20 @@ function initApp() {
 document.addEventListener('DOMContentLoaded', async () => {
   console.log('DOM cargado - NotesApp Pro');
   
-  // Verificar si hay sesión activa (SOLO SESIÓN NAVEGADOR)
+  // Verificar si hay sesión activa (localStorage + sessionStorage)
+  const wasLoggedIn = loadFromLocal(STORAGE_KEYS.isLoggedIn, false);
   const sessionActive = sessionStorage.getItem(SESSION_KEY) === 'true';
-  // Ignorar localStorage para login, limpiar por seguridad si existe
-  saveToLocal(STORAGE_KEYS.isLoggedIn, false);
   
+  console.log('Estado de login guardado:', wasLoggedIn);
   console.log('Estado de sesión:', sessionActive);
   
-  if (sessionActive) {
+  if (wasLoggedIn === true || sessionActive) {
     // Restaurar sesión sin pedir PIN
     console.log('Restaurando sesión activa...');
     isLoggedIn = true;
+    saveToLocal(STORAGE_KEYS.isLoggedIn, true);
+    sessionStorage.setItem(SESSION_KEY, 'true');
+    
     document.getElementById('pinScreen').style.display = 'none';
     document.getElementById('mainLayout').style.display = 'grid';
     
