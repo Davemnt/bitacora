@@ -1161,6 +1161,12 @@ function initApp() {
   
   document.getElementById('logoutBtn').addEventListener('click', logout);
   
+  // Logout button in sidebar (mobile menu)
+  const logoutBtnSidebar = document.getElementById('logoutBtnSidebar');
+  if (logoutBtnSidebar) {
+    logoutBtnSidebar.addEventListener('click', logout);
+  }
+  
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       closeNoteModal();
