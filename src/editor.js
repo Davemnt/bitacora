@@ -1,0 +1,692 @@
+// Página de nota: edición de cualquier tipo de contenido con guardado automático.
+
+import * as store from './store.js';
+import { MAX_DOC_BYTES } from './store.js';
+import { TYPE_INFO, SPACES, normalizeUrl } from './types.js';
+import { toast, openMenu, confirmDialog, promptDialog, openModal } from './ui.js';
+import {
+  icon, moodIcon, MOODS, esc, fmtLong, fmtTime, fmtShort, debounce, sanitizeHtml, htmlToText, countWords,
+  compressImage, fileToDataUrl, dataUrlBytes, formatBytes, uid,
+} from './util.js';
+
+const PLACEHOLDERS = {
+  journal: ['Título (opcional)', 'Escribe sobre tu día…'],
+  note: ['Título', 'Empieza tus apuntes…'],
+  idea: ['Título (opcional)', 'Escribe tu idea…'],
+  clip: ['Título (opcional)', 'Pega aquí la cita o el texto…'],
+  list: ['Nombre de la lista', 'Notas (opcional)'],
+  link: ['Título del enlace', '¿Por qué lo guardas? (opcional)'],
+};
+
+const drafts = new Map(); // notas nuevas aún sin guardar
+let current = null; // { entry, persisted, root, onBack }
+let saveLater = null;
+
+document.addEventListener('selectionchange', () => updateToolbar());
+const flushNow = () => current && saveLater.flush();
+window.addEventListener('bitacora:flush', flushNow);
+window.addEventListener('pagehide', flushNow);
+
+export function createDraft(type, fields = {}) {
+  const e = store.newEntry(type, fields);
+  drafts.set(e.id, e);
+  return e.id;
+}
+
+export function isEditing(id) {
+  return !!current && (!id || current.entry.id === id);
+}
+
+/** Guarda lo pendiente y cierra la nota abierta. */
+export function leaveNote() {
+  if (!current) return;
+  // Se cierra antes de guardar: el guardado puede provocar un repintado inmediato
+  const pendingSave = saveLater;
+  drafts.delete(current.entry.id);
+  current = null;
+  pendingSave.flush();
+}
+
+export function renderNote(view, id, { onBack } = {}) {
+  if (current?.entry.id === id && view.contains(current.root)) return true;
+  leaveNote();
+  const draft = drafts.get(id);
+  const stored = store.getEntry(id);
+  if (!draft && !stored) return false;
+  const state = { entry: structuredClone(draft || stored), persisted: !!stored, root: null, onBack };
+  current = state;
+  saveLater = debounce(() => save(state), 600);
+  render(view);
+  if (!stored) {
+    const t = current.entry.type;
+    const sel = t === 'list' ? '.item-input' : t === 'link' && !current.entry.url ? '[data-url]' : t === 'note' ? '.title-input' : '.rte';
+    current.root.querySelector(sel)?.focus();
+  }
+  return true;
+}
+
+function isEmpty(e) {
+  return !e.title.trim() && !htmlToText(e.html).trim() && !e.attachments.length && !e.items.some((i) => i.text.trim()) && !e.url.trim();
+}
+
+function save(state) {
+  const e = state.entry;
+  if (!state.persisted && isEmpty(e)) return;
+  try {
+    store.saveEntry(e);
+    state.persisted = true;
+    drafts.delete(e.id);
+    if (state === current) setSaveState('Guardado');
+  } catch (err) {
+    if (state === current) setSaveState('Sin guardar', true);
+    toast(err.message, 'error');
+  }
+}
+
+function changed() {
+  setSaveState('Guardando…');
+  updateFooter();
+  saveLater();
+}
+
+function setSaveState(text, error = false) {
+  const s = current?.root?.querySelector('.save-state');
+  if (!s) return;
+  s.textContent = text;
+  s.classList.toggle('error', error);
+}
+
+// ---------- Render ----------
+
+function render(view) {
+  const e = current.entry;
+  const info = TYPE_INFO[e.type];
+  const space = SPACES[info.space];
+  const subject = e.type === 'note' && store.getNotebook(e.category);
+  const [titlePh, bodyPh] = PLACEHOLDERS[e.type];
+
+  view.innerHTML = `
+    <div class="page page-note" data-note>
+      <div class="note-bar">
+        <button class="icon-btn" data-act="back" aria-label="Volver">${icon('arrow-left')}</button>
+        <nav class="crumbs" aria-label="Ubicación">
+          <a href="#/${info.space}"><span class="type-ic t-${e.type}">${icon(space.icon)}</span>${space.label}</a>
+          ${subject ? `<span class="crumb-sep">/</span><a href="#/study/${subject.id}">${esc(subject.name)}</a>` : ''}
+        </nav>
+        <span class="grow"></span>
+        <span class="save-state">${current.persisted ? '' : 'Borrador'}</span>
+        <button class="icon-btn ${e.favorite ? 'on-fav' : ''}" data-act="fav" aria-pressed="${e.favorite}" aria-label="Favorito" title="Favorito">${icon('star')}</button>
+        <button class="icon-btn" data-act="more" aria-label="Más opciones">${icon('more')}</button>
+      </div>
+
+      <div class="note-body">
+        <textarea class="title-input" rows="1" placeholder="${titlePh}" aria-label="Título" maxlength="200">${esc(e.title)}</textarea>
+
+        <div class="props">
+          ${prop('layers', 'Tipo', `<select class="prop-select" data-type>${Object.entries(TYPE_INFO).map(([t, i]) => `<option value="${t}" ${t === e.type ? 'selected' : ''}>${i.label}</option>`).join('')}</select>`)}
+          ${e.type === 'journal' ? prop('calendar', 'Fecha', `<label class="prop-date"><span data-date-label>${esc(fmtLong(e.date))}</span><input type="date" value="${e.date}" data-date aria-label="Fecha" /></label>`) : ''}
+          ${e.type === 'journal' ? prop('smile', 'Ánimo', `<div class="moods" role="radiogroup" aria-label="Estado de ánimo">${MOODS.map((m) => `<button role="radio" aria-checked="${e.mood === m.value}" aria-label="${m.label}" title="${m.label}" class="mood-opt ${e.mood === m.value ? 'on' : ''}" data-mood="${m.value}">${moodIcon(m.value)}</button>`).join('')}<span class="mood-name">${e.mood ? MOODS[e.mood - 1].label : ''}</span></div>`) : ''}
+          ${e.type === 'note' ? prop('study', 'Materia', `<select class="prop-select" data-subject><option value="">Sin materia</option>${store.getState().notebooks.map((n) => `<option value="${n.id}" ${n.id === e.category ? 'selected' : ''}>${esc(n.name)}</option>`).join('')}<option value="__new">+ Nueva materia…</option></select>`) : ''}
+          ${e.type === 'clip' ? prop('user', 'Autor', `<input class="prop-input" data-src="author" value="${esc(e.source.author)}" placeholder="Vacío" />`) : ''}
+          ${e.type === 'clip' ? prop('book', 'Obra', `<input class="prop-input" data-src="work" value="${esc(e.source.work)}" placeholder="Libro, artículo, vídeo…" />`) : ''}
+          ${e.type === 'clip' ? prop('globe', 'Fuente', `<input class="prop-input" data-src="url" value="${esc(e.source.url)}" placeholder="https://" inputmode="url" />`) : ''}
+          ${e.type === 'link' ? prop('link', 'URL', `<div class="prop-url"><input class="prop-input" data-url value="${esc(e.url)}" placeholder="https://" inputmode="url" /><a class="icon-btn icon-btn-sm" data-open-url href="${esc(normalizeUrl(e.url)) || '#'}" target="_blank" rel="noopener noreferrer" aria-label="Abrir enlace" ${normalizeUrl(e.url) ? '' : 'hidden'}>${icon('external')}</a></div>`) : ''}
+          ${e.type === 'link' ? prop('check', 'Estado', `<button class="toggle ${e.read ? 'on' : ''}" data-read role="switch" aria-checked="${e.read}"><span class="toggle-knob"></span><span class="toggle-text">${e.read ? 'Leído' : 'Por leer'}</span></button>`) : ''}
+          ${prop('tag', 'Etiquetas', `<div class="chips-input" data-tags><input placeholder="Añadir…" list="tagSuggestions" aria-label="Añadir etiqueta" /><datalist id="tagSuggestions">${allTags().map((t) => `<option value="${esc(t)}">`).join('')}</datalist></div>`)}
+        </div>
+
+        ${e.type === 'list' ? `<ul class="list-editor" data-items></ul><button class="add-item" data-add-item>${icon('plus')}Añadir elemento</button>` : ''}
+
+        <div class="toolbar" role="toolbar" aria-label="Formato">
+          <button data-cmd="bold" title="Negrita (Ctrl+B)">${icon('bold')}</button>
+          <button data-cmd="italic" title="Cursiva (Ctrl+I)">${icon('italic')}</button>
+          <button data-cmd="underline" title="Subrayado (Ctrl+U)">${icon('underline')}</button>
+          <span class="tb-sep"></span>
+          <button data-cmd="h2" title="Encabezado">${icon('heading')}</button>
+          <button data-cmd="quote" title="Cita">${icon('quote')}</button>
+          <button data-cmd="ul" title="Lista">${icon('list')}</button>
+          <button data-cmd="ol" title="Lista numerada">${icon('list-ordered')}</button>
+          <button data-cmd="link" title="Enlace">${icon('link')}</button>
+          <span class="tb-sep"></span>
+          <button data-act="add-photo" title="Añadir imágenes">${icon('image')}</button>
+          <button data-act="add-file" title="Adjuntar archivo">${icon('paperclip')}</button>
+        </div>
+        <div class="rte prose ${e.type === 'clip' ? 'prose-clip' : ''}" contenteditable="true" spellcheck="true" data-placeholder="${bodyPh}" aria-label="Contenido" aria-multiline="true">${e.html}</div>
+
+        <div class="photos" data-photos></div>
+        <div class="files" data-files></div>
+      </div>
+
+      <footer class="note-foot"></footer>
+      <input type="file" accept="image/*" multiple hidden data-photo-input />
+      <input type="file" multiple hidden data-file-input />
+    </div>`;
+
+  current.root = view.querySelector('[data-note]');
+  autosize(current.root.querySelector('.title-input'));
+  renderItems();
+  renderAttachments();
+  renderTags();
+  updateFooter();
+  bind();
+}
+
+function prop(iconName, label, control) {
+  return `<div class="prop"><span class="prop-label">${icon(iconName)}${label}</span><div class="prop-value">${control}</div></div>`;
+}
+
+function allTags() {
+  const set = new Set();
+  store.getState().entries.forEach((x) => x.tags.forEach((t) => set.add(t)));
+  return [...set].sort((a, b) => a.localeCompare(b));
+}
+
+function autosize(ta) {
+  ta.style.height = 'auto';
+  ta.style.height = ta.scrollHeight + 'px';
+}
+
+function renderItems() {
+  const ul = current.root.querySelector('[data-items]');
+  if (!ul) return;
+  if (!current.entry.items.length) current.entry.items.push({ id: uid(), text: '', done: false });
+  ul.innerHTML = current.entry.items
+    .map((i) => `
+      <li class="${i.done ? 'done' : ''}" data-item="${i.id}">
+        <button class="check" data-toggle role="checkbox" aria-checked="${i.done}" aria-label="Completado">${icon(i.done ? 'check-square' : 'square')}</button>
+        <input class="item-input" value="${esc(i.text)}" placeholder="Elemento" aria-label="Elemento de la lista" />
+        <button class="icon-btn icon-btn-xs item-del" data-del aria-label="Quitar">${icon('x')}</button>
+      </li>`)
+    .join('');
+}
+
+function renderAttachments() {
+  const e = current.entry;
+  const photos = e.attachments.filter((a) => a.type?.startsWith('image/'));
+  const files = e.attachments.filter((a) => !a.type?.startsWith('image/'));
+  current.root.querySelector('[data-photos]').innerHTML = photos
+    .map((p) => `
+      <figure class="photo">
+        <img src="${p.data}" alt="${esc(p.name)}" data-zoom loading="lazy" />
+        <button class="photo-remove" data-remove="${p.id}" aria-label="Quitar imagen">${icon('x')}</button>
+      </figure>`)
+    .join('');
+  current.root.querySelector('[data-files]').innerHTML = files
+    .map((f) => `
+      <div class="file-row">
+        ${icon('file')}
+        <a class="file-name" href="${f.data}" download="${esc(f.name)}">${esc(f.name)}</a>
+        <span class="muted small">${formatBytes(f.size)}</span>
+        <button class="icon-btn icon-btn-xs" data-remove="${f.id}" aria-label="Quitar archivo">${icon('x')}</button>
+      </div>`)
+    .join('');
+}
+
+function renderTags() {
+  const box = current.root.querySelector('[data-tags]');
+  box.querySelectorAll('.chip').forEach((c) => c.remove());
+  const input = box.querySelector('input');
+  current.entry.tags.forEach((t) => {
+    const chip = document.createElement('span');
+    chip.className = 'chip';
+    chip.innerHTML = `${esc(t)}<button data-untag="${esc(t)}" aria-label="Quitar ${esc(t)}">${icon('x')}</button>`;
+    box.insertBefore(chip, input);
+  });
+}
+
+function updateFooter() {
+  const e = current.entry;
+  const words = countWords(htmlToText(e.html) + ' ' + e.items.map((i) => i.text).join(' '));
+  const size = store.docSize(store.entryToDoc(e));
+  const pct = size / MAX_DOC_BYTES;
+  const parts = [`${words.toLocaleString('es-ES')} ${words === 1 ? 'palabra' : 'palabras'}`];
+  if (current.persisted) parts.push(`Creado el ${fmtShort(e.createdAt.slice(0, 10))} a las ${fmtTime(e.createdAt)}`);
+  current.root.querySelector('.note-foot').innerHTML = `
+    <span>${parts.join(' · ')}</span>
+    ${pct > 0.4 ? `<span class="size-meter ${pct > 0.85 ? 'warn' : ''}" title="Espacio usado (máx. 1 MB por nota)"><span style="width:${Math.min(100, pct * 100)}%"></span></span><span>${formatBytes(size)} / 1 MB</span>` : ''}`;
+}
+
+// ---------- Eventos ----------
+
+function bind() {
+  const root = current.root;
+  const rte = root.querySelector('.rte');
+  const title = root.querySelector('.title-input');
+  const e = () => current.entry;
+  document.execCommand('defaultParagraphSeparator', false, 'p');
+
+  root.querySelector('[data-act="back"]').addEventListener('click', () => current.onBack?.());
+
+  root.querySelector('[data-act="fav"]').addEventListener('click', (ev) => {
+    e().favorite = !e().favorite;
+    ev.currentTarget.classList.toggle('on-fav', e().favorite);
+    ev.currentTarget.setAttribute('aria-pressed', e().favorite);
+    changed();
+  });
+
+  root.querySelector('[data-act="more"]').addEventListener('click', (ev) => {
+    openMenu(ev.currentTarget, [
+      {
+        label: e().pinned ? 'Quitar de Inicio' : 'Fijar en Inicio',
+        icon: 'pin',
+        onSelect: () => {
+          e().pinned = !e().pinned;
+          changed();
+          toast(e().pinned ? 'Fijado en Inicio' : 'Ya no está fijado');
+        },
+      },
+      { label: 'Imprimir o guardar PDF', icon: 'printer', onSelect: () => printEntry(e()) },
+      '-',
+      { label: 'Eliminar', icon: 'trash', danger: true, onSelect: removeEntry },
+    ]);
+  });
+
+  title.addEventListener('input', () => {
+    e().title = title.value.replace(/\n/g, ' ');
+    autosize(title);
+    changed();
+  });
+  title.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') {
+      ev.preventDefault();
+      (root.querySelector('.item-input') || rte).focus();
+    }
+  });
+
+  // Propiedades
+  root.querySelector('[data-type]').addEventListener('change', (ev) => {
+    e().type = ev.target.value;
+    const view = root.parentElement;
+    render(view);
+    changed();
+  });
+  root.querySelector('[data-date]')?.addEventListener('change', (ev) => {
+    if (!ev.target.value) return;
+    e().date = ev.target.value;
+    root.querySelector('[data-date-label]').textContent = fmtLong(ev.target.value);
+    changed();
+  });
+  root.querySelector('.prop-date')?.addEventListener('click', (ev) => {
+    const input = root.querySelector('[data-date]');
+    if (ev.target !== input) input.showPicker?.();
+  });
+  root.querySelector('.moods')?.addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-mood]');
+    if (!b) return;
+    const v = Number(b.dataset.mood);
+    e().mood = e().mood === v ? 0 : v;
+    root.querySelectorAll('.mood-opt').forEach((o) => {
+      const on = Number(o.dataset.mood) === e().mood;
+      o.classList.toggle('on', on);
+      o.setAttribute('aria-checked', on);
+    });
+    root.querySelector('.mood-name').textContent = e().mood ? MOODS[e().mood - 1].label : '';
+    changed();
+  });
+  root.querySelector('[data-subject]')?.addEventListener('change', async (ev) => {
+    const select = ev.target;
+    if (select.value === '__new') {
+      const name = await promptDialog({ title: 'Nueva materia', label: 'Nombre', placeholder: 'Ej.: Historia, Física, Inglés', confirmText: 'Crear' });
+      if (name) {
+        const nb = store.saveNotebook({ name });
+        e().category = nb.id;
+        select.insertBefore(new Option(name, nb.id), select.lastElementChild);
+      }
+      select.value = e().category;
+    } else e().category = select.value;
+    changed();
+  });
+  root.querySelectorAll('[data-src]').forEach((inp) =>
+    inp.addEventListener('input', () => {
+      e().source = { ...e().source, [inp.dataset.src]: inp.value };
+      changed();
+    }),
+  );
+  const urlInput = root.querySelector('[data-url]');
+  urlInput?.addEventListener('input', () => {
+    e().url = urlInput.value.trim();
+    const a = root.querySelector('[data-open-url]');
+    const href = normalizeUrl(e().url);
+    a.hidden = !href;
+    a.href = href || '#';
+    changed();
+  });
+  urlInput?.addEventListener('blur', () => {
+    const href = normalizeUrl(urlInput.value);
+    if (href && href !== urlInput.value) {
+      urlInput.value = href;
+      e().url = href;
+      changed();
+    }
+  });
+  root.querySelector('[data-read]')?.addEventListener('click', (ev) => {
+    e().read = !e().read;
+    const b = ev.currentTarget;
+    b.classList.toggle('on', e().read);
+    b.setAttribute('aria-checked', e().read);
+    b.querySelector('.toggle-text').textContent = e().read ? 'Leído' : 'Por leer';
+    changed();
+  });
+
+  // Lista con casillas
+  const items = root.querySelector('[data-items]');
+  if (items) {
+    const itemOf = (el) => e().items.find((i) => i.id === el.closest('[data-item]').dataset.item);
+    const focusItem = (id) => {
+      const inp = items.querySelector(`[data-item="${id}"] .item-input`);
+      if (!inp) return;
+      inp.focus();
+      inp.setSelectionRange(inp.value.length, inp.value.length);
+    };
+    const addAfter = (afterId) => {
+      const idx = afterId ? e().items.findIndex((i) => i.id === afterId) + 1 : e().items.length;
+      const it = { id: uid(), text: '', done: false };
+      e().items.splice(idx, 0, it);
+      renderItems();
+      focusItem(it.id);
+    };
+    items.addEventListener('input', (ev) => {
+      if (!ev.target.matches('.item-input')) return;
+      itemOf(ev.target).text = ev.target.value;
+      changed();
+    });
+    items.addEventListener('keydown', (ev) => {
+      if (!ev.target.matches('.item-input')) return;
+      const it = itemOf(ev.target);
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        addAfter(it.id);
+      } else if (ev.key === 'Backspace' && !ev.target.value && e().items.length > 1) {
+        ev.preventDefault();
+        const idx = e().items.indexOf(it);
+        e().items.splice(idx, 1);
+        renderItems();
+        focusItem(e().items[Math.max(0, idx - 1)].id);
+        changed();
+      } else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+        const next = e().items[e().items.indexOf(it) + (ev.key === 'ArrowDown' ? 1 : -1)];
+        if (next) {
+          ev.preventDefault();
+          focusItem(next.id);
+        }
+      }
+    });
+    items.addEventListener('click', (ev) => {
+      const li = ev.target.closest('[data-item]');
+      if (!li) return;
+      const it = itemOf(li);
+      if (ev.target.closest('[data-toggle]')) {
+        it.done = !it.done;
+        li.classList.toggle('done', it.done);
+        const b = li.querySelector('[data-toggle]');
+        b.innerHTML = icon(it.done ? 'check-square' : 'square');
+        b.setAttribute('aria-checked', it.done);
+        changed();
+      } else if (ev.target.closest('[data-del]')) {
+        e().items = e().items.filter((x) => x !== it);
+        renderItems();
+        changed();
+      }
+    });
+    root.querySelector('[data-add-item]').addEventListener('click', () => addAfter(null));
+  }
+
+  // Texto enriquecido
+  const syncEmpty = () => rte.classList.toggle('empty', !rte.textContent.trim() && !rte.querySelector('li,hr'));
+  syncEmpty();
+  rte.addEventListener('input', (ev) => {
+    markdownShortcuts(ev, rte);
+    e().html = sanitizeHtml(rte.innerHTML);
+    syncEmpty();
+    changed();
+  });
+  rte.addEventListener('paste', (ev) => {
+    ev.preventDefault();
+    const html = ev.clipboardData.getData('text/html');
+    const text = ev.clipboardData.getData('text/plain');
+    const clean = html ? sanitizeHtml(html) : esc(text).replace(/\n/g, '<br>');
+    document.execCommand('insertHTML', false, clean);
+  });
+  rte.addEventListener('click', (ev) => {
+    const a = ev.target.closest('a');
+    if (a && (ev.ctrlKey || ev.metaKey)) window.open(a.href, '_blank', 'noopener');
+  });
+
+  const toolbar = root.querySelector('.toolbar');
+  toolbar.addEventListener('mousedown', (ev) => {
+    if (ev.target.closest('[data-cmd]')) ev.preventDefault();
+  });
+  toolbar.addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-cmd]');
+    if (!b) return;
+    rte.focus();
+    await runCommand(b.dataset.cmd, rte);
+    rte.dispatchEvent(new Event('input'));
+    updateToolbar();
+  });
+
+  // Adjuntos
+  root.querySelector('[data-act="add-photo"]').addEventListener('click', () => root.querySelector('[data-photo-input]').click());
+  root.querySelector('[data-act="add-file"]').addEventListener('click', () => root.querySelector('[data-file-input]').click());
+  root.querySelector('[data-photo-input]').addEventListener('change', (ev) => addFiles(ev.target, true));
+  root.querySelector('[data-file-input]').addEventListener('change', (ev) => addFiles(ev.target, false));
+  root.querySelector('.note-body').addEventListener('click', (ev) => {
+    const rm = ev.target.closest('[data-remove]');
+    if (rm) {
+      e().attachments = e().attachments.filter((a) => a.id !== rm.dataset.remove);
+      renderAttachments();
+      changed();
+      return;
+    }
+    const img = ev.target.closest('img[data-zoom]');
+    if (img) openModal({ title: img.alt || 'Imagen', size: 'lg', render: (body) => (body.innerHTML = `<img class="lightbox-img" src="${img.src}" alt="" />`) });
+  });
+
+  // Etiquetas
+  const tagBox = root.querySelector('[data-tags]');
+  const tagInput = tagBox.querySelector('input');
+  const addTag = () => {
+    const v = tagInput.value.replace(/[#,]/g, '').trim().toLowerCase();
+    tagInput.value = '';
+    if (!v || e().tags.includes(v)) return;
+    e().tags = [...e().tags, v];
+    renderTags();
+    changed();
+  };
+  tagInput.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' || ev.key === ',') {
+      ev.preventDefault();
+      addTag();
+    } else if (ev.key === 'Backspace' && !tagInput.value && e().tags.length) {
+      e().tags = e().tags.slice(0, -1);
+      renderTags();
+      changed();
+    }
+  });
+  tagInput.addEventListener('change', () => {
+    if (allTags().includes(tagInput.value.trim().toLowerCase())) addTag();
+  });
+  tagInput.addEventListener('blur', addTag);
+  tagBox.addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-untag]');
+    if (b) {
+      e().tags = e().tags.filter((t) => t !== b.dataset.untag);
+      renderTags();
+      changed();
+    } else tagInput.focus();
+  });
+
+  root.addEventListener('keydown', (ev) => {
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') {
+      ev.preventDefault();
+      saveLater.flush();
+      toast('Guardado', 'success');
+    }
+  });
+}
+
+async function runCommand(cmd, rte) {
+  const block = (tag) => {
+    const cur = (document.queryCommandValue('formatBlock') || '').toLowerCase();
+    document.execCommand('formatBlock', false, cur === tag ? 'p' : tag);
+  };
+  switch (cmd) {
+    case 'bold':
+    case 'italic':
+    case 'underline':
+      document.execCommand(cmd);
+      break;
+    case 'h2':
+      block('h2');
+      break;
+    case 'quote':
+      block('blockquote');
+      break;
+    case 'ul':
+      document.execCommand('insertUnorderedList');
+      break;
+    case 'ol':
+      document.execCommand('insertOrderedList');
+      break;
+    case 'link': {
+      const sel = window.getSelection();
+      const range = sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
+      const text = sel.toString();
+      const url = await promptDialog({ title: 'Insertar enlace', label: 'Dirección web', placeholder: 'https://', value: /^https?:/.test(text) ? text : '' });
+      if (!url) return;
+      const href = /^(https?:|mailto:)/i.test(url) ? url : `https://${url}`;
+      rte.focus();
+      if (range) {
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+      if (range && !range.collapsed) document.execCommand('createLink', false, href);
+      else document.execCommand('insertHTML', false, `<a href="${esc(href)}">${esc(url)}</a>&nbsp;`);
+      break;
+    }
+  }
+}
+
+function updateToolbar() {
+  if (!current?.root) return;
+  const rte = current.root.querySelector('.rte');
+  const sel = window.getSelection();
+  if (!rte || !sel.rangeCount || !rte.contains(sel.anchorNode)) return;
+  const block = (document.queryCommandValue('formatBlock') || '').toLowerCase();
+  const state = {
+    bold: document.queryCommandState('bold'),
+    italic: document.queryCommandState('italic'),
+    underline: document.queryCommandState('underline'),
+    ul: document.queryCommandState('insertUnorderedList'),
+    ol: document.queryCommandState('insertOrderedList'),
+    h2: block === 'h2',
+    quote: block === 'blockquote',
+  };
+  current.root.querySelectorAll('.toolbar [data-cmd]').forEach((b) => b.classList.toggle('on', !!state[b.dataset.cmd]));
+}
+
+/** Atajos tipo Markdown al inicio de un párrafo: "- ", "1. ", "# ", "> ". */
+function markdownShortcuts(ev, rte) {
+  if (ev.inputType !== 'insertText' || ev.data !== ' ') return;
+  const sel = window.getSelection();
+  if (!sel.rangeCount) return;
+  let node = sel.anchorNode;
+  while (node && node.parentNode !== rte) node = node.parentNode;
+  if (!node) return;
+  const text = node.textContent.replace(/ /g, ' ');
+  const rules = [
+    [/^[-*•] $/, () => document.execCommand('insertUnorderedList')],
+    [/^1[.)] $/, () => document.execCommand('insertOrderedList')],
+    [/^#{1,3} $/, () => document.execCommand('formatBlock', false, 'h2')],
+    [/^> $/, () => document.execCommand('formatBlock', false, 'blockquote')],
+  ];
+  for (const [re, apply] of rules) {
+    if (re.test(text)) {
+      node.textContent = '';
+      if (node.nodeType === Node.ELEMENT_NODE) node.appendChild(document.createElement('br'));
+      const range = document.createRange();
+      range.setStart(node, 0);
+      range.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(range);
+      apply();
+      return;
+    }
+  }
+}
+
+async function addFiles(input, asPhotos) {
+  const files = [...input.files];
+  input.value = '';
+  for (const file of files) {
+    try {
+      let data;
+      let type = file.type || 'application/octet-stream';
+      if (asPhotos || type.startsWith('image/')) {
+        data = await compressImage(file);
+        type = 'image/jpeg';
+      } else {
+        data = await fileToDataUrl(file);
+      }
+      const att = { id: uid(), name: file.name, size: dataUrlBytes(data), type, data, uploadedAt: new Date().toISOString() };
+      const next = { ...current.entry, attachments: [...current.entry.attachments, att] };
+      if (store.docSize(store.entryToDoc(next)) > MAX_DOC_BYTES) {
+        toast(`"${file.name}" no cabe: cada nota admite hasta 1 MB en total`, 'error');
+        continue;
+      }
+      current.entry.attachments = next.attachments;
+    } catch {
+      toast(`No se pudo añadir "${file.name}"`, 'error');
+    }
+  }
+  renderAttachments();
+  changed();
+}
+
+async function removeEntry() {
+  const ok = await confirmDialog({ title: 'Eliminar', message: 'Se borrará en todos tus dispositivos. Esta acción no se puede deshacer.', confirmText: 'Eliminar', danger: true });
+  if (!ok || !current) return;
+  const { entry, persisted, onBack } = current;
+  saveLater.cancel();
+  drafts.delete(entry.id);
+  current = null;
+  if (persisted) {
+    await store.deleteEntry(entry.id);
+    toast('Eliminado');
+  }
+  onBack?.();
+}
+
+// ---------- Impresión ----------
+
+export function printEntry(entry) {
+  const subject = entry.type === 'note' && store.getNotebook(entry.category);
+  const photos = entry.attachments.filter((a) => a.type?.startsWith('image/'));
+  const meta = [TYPE_INFO[entry.type].label, entry.type === 'journal' ? fmtLong(entry.date) : fmtShort(entry.createdAt.slice(0, 10)), subject?.name].filter(Boolean);
+  const src = [entry.source.author, entry.source.work].filter(Boolean).join(', ');
+  let el = document.getElementById('printRoot');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'printRoot';
+    document.body.appendChild(el);
+  }
+  el.innerHTML = `
+    <article class="print-entry">
+      <p class="print-meta">${meta.map(esc).join(' · ')}</p>
+      ${entry.title ? `<h1>${esc(entry.title)}</h1>` : ''}
+      ${entry.type === 'link' && entry.url ? `<p><a href="${esc(entry.url)}">${esc(entry.url)}</a></p>` : ''}
+      ${entry.items.length ? `<ul class="print-items">${entry.items.map((i) => `<li>${i.done ? '☑' : '☐'} ${esc(i.text)}</li>`).join('')}</ul>` : ''}
+      <div class="prose">${entry.html}</div>
+      ${src ? `<p class="print-meta">— ${esc(src)}</p>` : ''}
+      ${photos.map((p) => `<img src="${p.data}" alt="" />`).join('')}
+      ${entry.tags.length ? `<p class="print-meta">${entry.tags.map((t) => '#' + esc(t)).join('  ')}</p>` : ''}
+    </article>`;
+  document.body.classList.add('printing');
+  const done = () => {
+    document.body.classList.remove('printing');
+    el.innerHTML = '';
+    window.removeEventListener('afterprint', done);
+  };
+  window.addEventListener('afterprint', done);
+  setTimeout(() => window.print(), 50);
+}

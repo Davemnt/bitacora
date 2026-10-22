@@ -1,0 +1,13 @@
+{
+  "name": "Mi Bitácora",
+  "short_name": "Bitácora",
+  "description": "Diario, estudio, ideas y recortes",
+  "lang": "es",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "icons": [
+    { "src": "/assets/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

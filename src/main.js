@@ -1,0 +1,384 @@
+// Arranque, navegación por rutas (#/…) y barra lateral.
+
+import * as store from './store.js';
+import { showLock, isUnlocked, lockSession, markActive, getAutolock } from './lock.js';
+import { createDraft, renderNote, leaveNote, isEditing } from './editor.js';
+import { VIEWS, setLayout } from './views.js';
+import { TYPE_INFO, SPACES, normalizeUrl } from './types.js';
+import { openSettings, newSubject, editSubjectMenu, applyTheme, getThemePref, setThemePref } from './settings.js';
+import { toast, bindTooltips, openMenu } from './ui.js';
+import { hydrateIcons, icon, esc, dateKey, debounce } from './util.js';
+
+const $ = (id) => document.getElementById(id);
+
+const ctx = {
+  limit: 60,
+  calMonth: firstOfMonth(new Date()),
+  calDay: dateKey(),
+};
+let route = parseRoute();
+let booted = false;
+let inAppNavigations = 0;
+
+function firstOfMonth(d) {
+  return new Date(d.getFullYear(), d.getMonth(), 1, 12);
+}
+
+// ---------- Rutas ----------
+
+function parseRoute() {
+  const raw = location.hash.replace(/^#\/?/, '');
+  const [path, query = ''] = raw.split('?');
+  const parts = path.split('/').filter(Boolean);
+  const name = parts[0] || 'home';
+  return { name: name === 'n' || VIEWS[name] ? name : 'home', parts, params: new URLSearchParams(query) };
+}
+
+function go(hash) {
+  if (location.hash === hash) render(true);
+  else location.hash = hash;
+}
+
+function onRouteChange() {
+  const prev = route;
+  route = parseRoute();
+  inAppNavigations++;
+  if (prev.name === 'n' && !(route.name === 'n' && route.parts[1] === prev.parts[1])) leaveNote();
+  if (prev.name !== route.name || prev.parts[1] !== route.parts[1]) ctx.limit = 60;
+  closeSidebar();
+  render(true);
+}
+
+function goBack() {
+  if (inAppNavigations > 1) history.back();
+  else go('#/');
+}
+
+// ---------- Render ----------
+
+function render(resetScroll = false) {
+  const view = $('view');
+  const scroll = view.scrollTop;
+
+  if (route.name === 'n') {
+    const id = route.parts[1];
+    const ok = renderNote(view, id, { onBack: goBack });
+    if (!ok) {
+      view.innerHTML = store.getState().ready
+        ? `<div class="page"><div class="empty"><div class="empty-ic">${icon('file')}</div><h3>No se encontró</h3><p>Puede que se haya eliminado.</p><a class="btn btn-ghost btn-sm" href="#/">Volver a Inicio</a></div></div>`
+        : '<div class="page"><div class="rows"><div class="skeleton"></div><div class="skeleton"></div></div></div>';
+    }
+  } else {
+    VIEWS[route.name](view, route, ctx);
+  }
+
+  view.scrollTop = resetScroll ? 0 : scroll;
+  renderSidebar();
+}
+
+/** Al recibir datos nuevos: no se repinta la nota abierta para no interrumpir la escritura. */
+function onData() {
+  if (route.name === 'n' && isEditing(route.parts[1])) renderSidebar();
+  else render();
+}
+
+function renderSidebar() {
+  const { entries, notebooks, status } = store.getState();
+  const count = (type) => entries.filter((e) => e.type === type).length;
+  const activeSpace =
+    route.name === 'n' ? TYPE_INFO[store.getEntry(route.parts[1])?.type]?.space : route.name;
+
+  const navItem = (key, href, label, iconName, n, cls = '') =>
+    `<a class="nav-item ${activeSpace === key ? 'active' : ''} ${cls}" href="${href}" ${activeSpace === key ? 'aria-current="page"' : ''}>${icon(iconName)}<span class="truncate">${label}</span>${n ? `<span class="count">${n}</span>` : ''}</a>`;
+
+  $('spaceNav').innerHTML = [
+    navItem('home', '#/', 'Inicio', 'home'),
+    ...Object.entries(SPACES)
+      .filter(([k]) => k !== 'home')
+      .map(([k, s]) => navItem(k, `#/${k}`, s.label, s.icon, count(s.type), `t-${s.type}`)),
+    navItem('favorites', '#/favorites', 'Favoritos', 'star', entries.filter((e) => e.favorite).length),
+  ].join('');
+
+  const subjectActive = route.name === 'study' ? route.parts[1] : '';
+  $('subjectList').innerHTML = notebooks.length
+    ? notebooks
+        .map((n) => {
+          const c = entries.filter((e) => e.type === 'note' && e.category === n.id).length;
+          return `<a class="nav-item sub ${subjectActive === n.id ? 'active' : ''}" href="#/study/${n.id}"><i class="dot" style="background:${n.color}"></i><span class="truncate">${esc(n.name)}</span>${c ? `<span class="count">${c}</span>` : ''}</a>`;
+        })
+        .join('')
+    : '<p class="side-empty">Crea materias para ordenar tus apuntes.</p>';
+
+  const tagCounts = new Map();
+  entries.forEach((e) => e.tags.forEach((t) => tagCounts.set(t, (tagCounts.get(t) || 0) + 1)));
+  const tags = [...tagCounts].sort((a, b) => b[1] - a[1]).slice(0, 18);
+  const activeTag = route.name === 'tag' ? decodeURIComponent(route.parts[1] || '') : '';
+  $('tagSection').hidden = !tags.length;
+  $('tagList').innerHTML = tags
+    .map(([t]) => `<a class="tag-pill ${activeTag === t ? 'active' : ''}" href="#/tag/${encodeURIComponent(t)}">#${esc(t)}</a>`)
+    .join('');
+
+  document.querySelectorAll('.tabbar [data-space]').forEach((a) => a.classList.toggle('active', a.dataset.space === activeSpace));
+
+  const titles = { favorites: 'Favoritos', tag: 'Etiqueta', search: 'Buscar' };
+  $('mobileTitle').textContent = route.name === 'n' ? '' : SPACES[route.name]?.label || titles[route.name] || '';
+
+  const labels = { connecting: 'Conectando…', synced: 'Sincronizado', saving: 'Sincronizando…', offline: 'Sin conexión', error: 'Error de sincronización' };
+  const sync = $('syncStatus');
+  sync.dataset.state = status;
+  sync.title = status === 'offline' ? 'Los cambios se guardan y se subirán al recuperar la conexión' : '';
+  sync.querySelector('.sync-text').textContent = labels[status] || '';
+}
+
+// ---------- Crear ----------
+
+function newOf(type, fields = {}) {
+  const id = createDraft(type, fields);
+  go(`#/n/${id}`);
+}
+
+function openNewMenu(anchor) {
+  openMenu(
+    anchor,
+    Object.entries(TYPE_INFO).map(([t, info]) => ({ label: info.newLabel, icon: info.icon, onSelect: () => newOf(t) })),
+  );
+}
+
+/** Captura rápida: texto → idea; URL → enlace. */
+function capture(form) {
+  const ta = form.querySelector('textarea');
+  const text = ta.value.trim();
+  if (!text) return;
+  const url = normalizeUrl(text);
+  if (route.name === 'links' && !url) {
+    toast('Eso no parece un enlace', 'error');
+    return;
+  }
+  const entry = url
+    ? store.newEntry('link', { url })
+    : store.newEntry('idea', { html: text.split(/\n+/).map((l) => `<p>${esc(l)}</p>`).join('') });
+  try {
+    store.saveEntry(entry);
+    ta.value = '';
+    autosizeCapture(ta);
+    toast(url ? 'Enlace guardado' : 'Idea guardada', 'success');
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
+function autosizeCapture(ta) {
+  ta.style.height = 'auto';
+  ta.style.height = Math.min(ta.scrollHeight, 240) + 'px';
+}
+
+function toggleItem(spec) {
+  const [id, itemId] = spec.split(':');
+  const e = store.getEntry(id);
+  if (!e) return;
+  store.patchEntry(id, { items: e.items.map((i) => (i.id === itemId ? { ...i, done: !i.done } : i)) });
+}
+
+// ---------- Eventos ----------
+
+function bindEvents() {
+  window.addEventListener('hashchange', onRouteChange);
+
+  document.addEventListener('click', (e) => {
+    const t = e.target.closest('button, a, [data-open], [data-day]');
+    if (!t || t.closest('#modalRoot, .menu, #lock, [data-note]')) {
+      if (t?.closest('[data-note]') && t.matches('a[href^="#/"]')) closeSidebar();
+      return;
+    }
+    if (t.matches('a[href^="#/"]')) return closeSidebar();
+
+    const d = t.dataset;
+    if (d.check) return toggleItem(d.check);
+    if (d.layout) {
+      setLayout(d.layout);
+      return render();
+    }
+    if (d.new) return newOf(d.new, { ...(d.category ? { category: d.category } : {}), ...(d.date ? { date: d.date } : {}) });
+    if (d.open) return go(`#/n/${d.open}`);
+    if (d.goday) {
+      ctx.calDay = d.goday;
+      ctx.calMonth = firstOfMonth(new Date(d.goday + 'T12:00'));
+      return go('#/journal?modo=calendario');
+    }
+    if (d.day) {
+      ctx.calDay = d.day;
+      const day = new Date(d.day + 'T12:00');
+      if (day.getMonth() !== ctx.calMonth.getMonth()) ctx.calMonth = firstOfMonth(day);
+      return render();
+    }
+    if (d.cal) {
+      const m = ctx.calMonth;
+      if (d.cal === 'prev') ctx.calMonth = new Date(m.getFullYear(), m.getMonth() - 1, 1, 12);
+      if (d.cal === 'next') ctx.calMonth = new Date(m.getFullYear(), m.getMonth() + 1, 1, 12);
+      if (d.cal === 'today') {
+        ctx.calMonth = firstOfMonth(new Date());
+        ctx.calDay = dateKey();
+      }
+      return render();
+    }
+    if ('more' in d) {
+      ctx.limit += 60;
+      return render();
+    }
+    if (d.subjectMenu) return editSubjectMenu(t, d.subjectMenu, () => go('#/study'));
+
+    switch (d.action) {
+      case 'new':
+        return openNewMenu(t);
+      case 'new-subject':
+        return newSubject().then((nb) => nb && go(`#/study/${nb.id}`));
+      case 'open-sidebar':
+        return document.body.classList.add('sidebar-open');
+      case 'close-sidebar':
+        return closeSidebar();
+      case 'settings':
+        closeSidebar();
+        return openSettings();
+      case 'toggle-theme':
+        return setThemePref(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+      case 'lock':
+        return lockNow();
+    }
+  });
+
+  const view = $('view');
+  view.addEventListener('keydown', (e) => {
+    const card = e.target.closest('[data-open]');
+    if (card && e.target === card && (e.key === 'Enter' || e.key === ' ')) {
+      e.preventDefault();
+      go(`#/n/${card.dataset.open}`);
+    }
+    if (e.target.matches('[data-capture] textarea') && e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      capture(e.target.form);
+    }
+  });
+  view.addEventListener('submit', (e) => {
+    if (e.target.matches('[data-capture]')) {
+      e.preventDefault();
+      capture(e.target);
+    }
+  });
+  view.addEventListener('input', (e) => {
+    if (e.target.matches('[data-capture] textarea')) autosizeCapture(e.target);
+    if (e.target.id === 'searchInput') updateSearch(e.target.value);
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if ($('app').hidden || document.querySelector('.modal-wrap')) return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      if (route.name !== 'search') go('#/search');
+      requestAnimationFrame(() => $('searchInput')?.focus());
+    } else if (e.key === 'Escape' && document.body.classList.contains('sidebar-open')) {
+      closeSidebar();
+    } else if (e.key === 'Escape' && route.name === 'n' && !document.querySelector('.menu')) {
+      goBack();
+    } else if (!mod && !e.altKey && e.key === 'n' && !isTyping(e.target) && route.name !== 'n') {
+      e.preventDefault();
+      openNewMenu(document.querySelector('.side-link[data-action="new"]').offsetParent ? document.querySelector('.side-link[data-action="new"]') : document.querySelector('.tab-new'));
+    }
+  });
+
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+    if (getThemePref() === 'system') applyTheme();
+  });
+
+  bindTooltips(document.body);
+
+  store.onWriteErrorHandler((err) => {
+    console.error(err);
+    toast('No se pudo guardar en la nube. Revisa tu conexión.', 'error');
+  });
+}
+
+const updateSearch = debounce((q) => {
+  const type = route.params.get('tipo');
+  const hash = `#/search${q ? `?q=${encodeURIComponent(q)}${type ? '&tipo=' + type : ''}` : ''}`;
+  history.replaceState(null, '', hash);
+  route = parseRoute();
+  const input = $('searchInput');
+  const pos = input?.selectionStart;
+  render();
+  const again = $('searchInput');
+  if (again) {
+    again.focus();
+    again.setSelectionRange(pos, pos);
+  }
+}, 180);
+
+function isTyping(el) {
+  return el.closest('input, textarea, select, [contenteditable="true"]');
+}
+
+function closeSidebar() {
+  document.body.classList.remove('sidebar-open');
+}
+
+// ---------- Bloqueo ----------
+
+async function lockNow() {
+  leaveNote();
+  closeSidebar();
+  lockSession();
+  $('app').hidden = true;
+  $('view').innerHTML = '';
+  await showLock();
+  showApp();
+}
+
+function watchActivity() {
+  const ping = debounce(markActive, 1000);
+  ['pointerdown', 'keydown', 'scroll'].forEach((ev) => document.addEventListener(ev, ping, { passive: true, capture: true }));
+  const check = () => {
+    if (!$('app').hidden && getAutolock() && !isUnlocked()) lockNow();
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') check();
+    else if (isEditing()) leaveNoteSoftly();
+  });
+  setInterval(check, 30000);
+}
+
+/** Al ocultar la app (cambiar de pestaña, bloquear el móvil) guarda lo pendiente sin cerrar la nota. */
+function leaveNoteSoftly() {
+  window.dispatchEvent(new Event('bitacora:flush'));
+}
+
+function showApp() {
+  $('app').hidden = false;
+  markActive();
+  if (!booted) {
+    booted = true;
+    store.start();
+    store.subscribe(onData);
+  }
+  render(true);
+}
+
+// ---------- Inicio ----------
+
+async function boot() {
+  hydrateIcons();
+  applyTheme();
+  bindEvents();
+  watchActivity();
+
+  const unlocked = isUnlocked();
+  delete document.documentElement.dataset.boot;
+  if (unlocked) {
+    $('lock').hidden = true;
+    showApp();
+  } else {
+    await showLock();
+    showApp();
+  }
+}
+
+boot();
