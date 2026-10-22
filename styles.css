@@ -6,19 +6,19 @@
   --font: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-display: 'Cormorant Garamond', Georgia, serif;
 
-  --bg: #fcfbfe;
-  --sidebar: #f6f3fa;
+  --bg: #fdfcff;
+  --sidebar: #f3eff9;
   --surface: #ffffff;
-  --hover: #f0ebf7;
-  --active: #e8e1f3;
-  --border: #ece7f4;
-  --border-strong: #dad2e9;
-  --text: #221c45;
-  --text-2: #57517a;
-  --muted: #8a85a8;
-  --faint: #c8c3db;
-  --accent: #b83f7c;
-  --accent-hover: #9c3268;
+  --hover: #ece6f6;
+  --active: #e2daf1;
+  --border: #e4def0;
+  --border-strong: #cdc4e0;
+  --text: #120d2b;
+  --text-2: #352f57;
+  --muted: #5f5982;
+  --faint: #9e98ba;
+  --accent: #a3306c;
+  --accent-hover: #87265a;
   --accent-soft: #f9e9f2;
   --on-accent: #ffffff;
   --accent-grad: linear-gradient(135deg, #e5734f 0%, #c8417f 52%, #7f47c6 100%);
@@ -55,25 +55,25 @@
 }
 
 :root[data-theme='dark'] {
-  --bg: #120f28;
-  --sidebar: #161230;
-  --surface: #1a1636;
-  --hover: #231e42;
-  --active: #2b2550;
-  --border: #252043;
-  --border-strong: #362f5c;
-  --text: #f2eefb;
-  --text-2: #c4bfdc;
-  --muted: #8f89b2;
-  --faint: #4f4973;
-  --accent: #f084b0;
-  --accent-hover: #f6a2c4;
-  --accent-soft: #3a1d3e;
+  --bg: #2b2848;
+  --sidebar: #322e52;
+  --surface: #35315a;
+  --hover: #3d3865;
+  --active: #474172;
+  --border: #433e68;
+  --border-strong: #57517f;
+  --text: #ffffff;
+  --text-2: #e4e0f5;
+  --muted: #bdb7da;
+  --faint: #8a84ad;
+  --accent: #ffa3c8;
+  --accent-hover: #ffbdd7;
+  --accent-soft: #4e3460;
   --on-accent: #250c1d;
   --accent-grad: linear-gradient(135deg, #e5734f 0%, #c8417f 52%, #7f47c6 100%);
   --danger: #ff7f98;
   --success: #4cc283;
-  --mark: #5b2f3f;
+  --mark: #6e3e5a;
   --fav: #f3ad55;
 
   --t-journal: #f3916a;
@@ -90,8 +90,8 @@
   --mood-4: #6cc58a;
   --mood-5: #3fb67a;
 
-  --shadow-sm: 0 1px 2px rgba(5, 3, 15, 0.35);
-  --shadow: 0 1px 3px rgba(5, 3, 15, 0.4), 0 6px 16px rgba(5, 3, 15, 0.3);
+  --shadow-sm: 0 1px 2px rgba(10, 8, 30, 0.25);
+  --shadow: 0 1px 3px rgba(10, 8, 30, 0.25), 0 6px 16px rgba(10, 8, 30, 0.2);
   --shadow-lg: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 8px 24px rgba(5, 3, 15, 0.5), 0 24px 56px rgba(5, 3, 15, 0.5);
   color-scheme: dark;
 }
@@ -189,8 +189,8 @@ kbd { font: 500 11px var(--font); color: var(--muted); border: 1px solid var(--b
    Paleta tomada del atardecer de la foto: índigo, violeta, rosa y coral. */
 .lock {
   --lk-bg: #faf7fc;
-  --lk-text: #221c45;
-  --lk-muted: #77729a;
+  --lk-text: #120d2b;
+  --lk-muted: #5f5982;
   --lk-accent: linear-gradient(135deg, #f08a5d 0%, #d94f8c 55%, #8e4fd0 100%);
   --lk-accent-solid: #c2407f;
   --lk-glow: rgba(217, 79, 140, .22);
@@ -198,28 +198,28 @@ kbd { font: 500 11px var(--font); color: var(--muted); border: 1px solid var(--b
   --lk-key-hover: #ffffff;
   --lk-key-line: rgba(34, 28, 69, .08);
   --lk-key-shadow: 0 1px 2px rgba(34, 28, 69, .06), 0 6px 16px rgba(34, 28, 69, .06);
-  --lk-dot: #cfc9e2;
+  --lk-dot: #b3acd0;
   --lk-error: #c43a5a;
   position: fixed; inset: 0; z-index: 100;
   display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(420px, 1fr);
   background:
+    radial-gradient(30% 55% at 52% 30%, rgba(217, 79, 140, .10), transparent 70%),
     radial-gradient(60% 45% at 75% 8%, rgba(240, 138, 93, .12), transparent 70%),
     radial-gradient(55% 50% at 90% 95%, rgba(142, 79, 208, .12), transparent 70%),
     var(--lk-bg);
   color: var(--lk-text); overflow-y: auto; transition: opacity .35s var(--ease);
 }
 :root[data-theme='dark'] .lock {
-  --lk-bg: #120f28;
-  --lk-text: #f4f0fc;
-  --lk-muted: #a49fc4;
-  --lk-accent-solid: #f08bb3;
+  --lk-bg: #2b2848;
+  --lk-text: #ffffff;
+  --lk-muted: #bdb7da;
+  --lk-accent-solid: #ffa3c8;
   --lk-glow: rgba(239, 122, 168, .25);
-  --lk-key: rgba(255, 255, 255, .06);
-  --lk-key-hover: rgba(255, 255, 255, .11);
-  --lk-key-line: rgba(255, 255, 255, .08);
+  --lk-key: rgba(255, 255, 255, .09);
+  --lk-key-hover: rgba(255, 255, 255, .15);
+  --lk-key-line: rgba(255, 255, 255, .12);
   --lk-key-shadow: none;
-  --lk-fade: 62%;
-  --lk-dot: #4a4470;
+  --lk-dot: #7d77a3;
   --lk-error: #ff8fa8;
 }
 [data-boot='app'] .lock { visibility: hidden; }
@@ -227,6 +227,15 @@ kbd { font: 500 11px var(--font); color: var(--muted); border: 1px solid var(--b
 
 /* Imagen */
 .lock-art { position: relative; overflow: hidden; isolation: isolate; margin: 0; min-height: 0; background: #1c1640; }
+/* En pantallas anchas la foto se extiende bajo el panel y se desvanece con una curva suave, sin línea de corte */
+@media (min-width: 861px) {
+  .lock-art {
+    grid-row: 1; grid-column: 1 / 2; margin-right: calc(-1 * clamp(40px, 10vw, 180px));
+    -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 58%, rgba(0, 0, 0, .92) 66%, rgba(0, 0, 0, .74) 74%, rgba(0, 0, 0, .5) 82%, rgba(0, 0, 0, .26) 89%, rgba(0, 0, 0, .09) 95%, transparent 100%);
+    mask-image: linear-gradient(90deg, #000 0%, #000 58%, rgba(0, 0, 0, .92) 66%, rgba(0, 0, 0, .74) 74%, rgba(0, 0, 0, .5) 82%, rgba(0, 0, 0, .26) 89%, rgba(0, 0, 0, .09) 95%, transparent 100%);
+  }
+  .lock-panel { grid-row: 1; grid-column: 2 / 3; position: relative; z-index: 1; }
+}
 .lock-art-img {
   position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; max-width: none;
   object-fit: cover; object-position: 55% 45%;
@@ -238,7 +247,6 @@ kbd { font: 500 11px var(--font); color: var(--muted); border: 1px solid var(--b
 .lock-art::after {
   content: ''; position: absolute; inset: 0; z-index: -1;
   background:
-    linear-gradient(90deg, transparent var(--lk-fade, 100%), var(--lk-bg) 100%),
     linear-gradient(180deg, transparent 55%, rgba(18, 12, 40, .78) 100%);
 }
 .lock-art figcaption { position: absolute; left: 48px; right: 48px; bottom: 44px; color: #fff; }
@@ -282,6 +290,7 @@ kbd { font: 500 11px var(--font); color: var(--muted); border: 1px solid var(--b
 /* Pantallas medianas: la foto cede espacio */
 @media (max-width: 1100px) and (min-width: 861px) {
   .lock { grid-template-columns: minmax(0, 1fr) 420px; }
+  .lock-art { margin-right: -40px; }
   .lock-art figcaption { left: 32px; right: 32px; bottom: 32px; }
   .lock-art-line { font-size: 36px; }
 }
