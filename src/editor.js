@@ -3,6 +3,7 @@
 import * as store from './store.js';
 import { MAX_DOC_BYTES } from './store.js';
 import { TYPE_INFO, SPACES, normalizeUrl } from './types.js';
+import { autolinkAtCaret, linkifyRefs } from './gospel.js';
 import { toast, openMenu, confirmDialog, promptDialog, openModal } from './ui.js';
 import {
   icon, moodIcon, MOODS, esc, fmtLong, fmtTime, fmtShort, debounce, sanitizeHtml, htmlToText, countWords,
@@ -436,6 +437,7 @@ function bind() {
   syncEmpty();
   rte.addEventListener('input', (ev) => {
     markdownShortcuts(ev, rte);
+    autolinkAtCaret(ev);
     e().html = sanitizeHtml(rte.innerHTML);
     syncEmpty();
     changed();
@@ -444,12 +446,18 @@ function bind() {
     ev.preventDefault();
     const html = ev.clipboardData.getData('text/html');
     const text = ev.clipboardData.getData('text/plain');
-    const clean = html ? sanitizeHtml(html) : esc(text).replace(/\n/g, '<br>');
-    document.execCommand('insertHTML', false, clean);
+    const box = document.createElement('div');
+    box.innerHTML = html ? sanitizeHtml(html) : esc(text).replace(/\n/g, '<br>');
+    linkifyRefs(box);
+    document.execCommand('insertHTML', false, box.innerHTML);
   });
   rte.addEventListener('click', (ev) => {
-    const a = ev.target.closest('a');
-    if (a && (ev.ctrlKey || ev.metaKey)) window.open(a.href, '_blank', 'noopener');
+    const a = ev.target.closest('a[href]');
+    if (!a) return;
+    const open = () => window.open(a.href, '_blank', 'noopener');
+    // Ctrl+clic abre directamente; un toque normal (p. ej. en el móvil) ofrece abrirlo
+    if (ev.ctrlKey || ev.metaKey) open();
+    else if (window.getSelection().isCollapsed) openMenu(a, [{ label: 'Abrir enlace', icon: 'external', onSelect: open }]);
   });
 
   const toolbar = root.querySelector('.toolbar');

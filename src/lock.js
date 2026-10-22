@@ -105,6 +105,7 @@ export function showLock() {
   const error = document.getElementById('lockError');
   const keypad = document.getElementById('keypad');
 
+  document.getElementById('lockDate').textContent = new Date().toLocaleDateString('es', { weekday: 'long', day: 'numeric', month: 'long' });
   lock.hidden = false;
   document.getElementById('app').hidden = true;
 

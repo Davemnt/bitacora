@@ -23,6 +23,7 @@ No hay paso de compilacion: son modulos ES nativos.
 | `src/types.js` | Tipos de contenido (diario, estudio, idea, recorte, lista, enlace) y sus espacios |
 | `src/editor.js` | Pagina de nota con propiedades por tipo y guardado automatico |
 | `src/views.js` | Vistas: Inicio, Diario, Estudio, Ideas, Recortes, Listas, Enlaces, busqueda |
+| `src/gospel.js` | Biblioteca del Evangelio: accesos a churchofjesuschrist.org y referencias de escrituras (p. ej. "Alma 32:21") convertidas en enlaces |
 | `src/settings.js` | Ajustes, materias y copias de seguridad |
 | `src/ui.js`, `src/util.js` | Componentes y utilidades |
 

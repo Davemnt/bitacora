@@ -6,6 +6,7 @@ import {
   icon, moodIcon, moodLabel, MOODS, esc, fold, highlight, excerpt, dateKey, parseKey, addDays,
   fmtLong, fmtMonthYear, fmtWeekdayShort, fmtShort, relativeDays, capitalize,
 } from './util.js';
+import { renderGospel, gospelLinks } from './gospel.js';
 
 const PAGE_SIZE = 60;
 
@@ -437,7 +438,8 @@ export function renderHome(view, route, ctx) {
           ${pinned.length ? widget('Fijado', 'pin', `<div class="rows rows-compact">${pinned.map((e) => row(e)).join('')}</div>`) : ''}
           ${openLists.length ? widget('Listas en curso', 'checklist', `<div class="widget-cards">${openLists.map((e) => card(e)).join('')}</div>`, '<a class="link-btn" href="#/lists">Ver todas</a>') : ''}
           ${toRead.length ? widget('Para leer', 'link', `<div class="rows rows-compact">${toRead.map((e) => row(e)).join('')}</div>`, '<a class="link-btn" href="#/links">Ver todos</a>') : ''}
-          ${widget('Biblioteca', 'layers', `<div class="lib">${library}</div>`)}
+          ${widget('Espacios', 'layers', `<div class="lib">${library}</div>`)}
+          ${widget('Evangelio', 'library', `<div class="lib">${gospelLinks()}</div>`, '<a class="link-btn" href="#/gospel">Abrir</a>')}
         </aside>
       </div>
     </div>`;
@@ -669,4 +671,5 @@ export const VIEWS = {
   favorites: renderFavorites,
   tag: renderTag,
   search: renderSearch,
+  gospel: renderGospel,
 };

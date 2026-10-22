@@ -7,6 +7,7 @@ import { VIEWS, setLayout } from './views.js';
 import { TYPE_INFO, SPACES, normalizeUrl } from './types.js';
 import { openSettings, newSubject, editSubjectMenu, applyTheme, getThemePref, setThemePref } from './settings.js';
 import { toast, bindTooltips, openMenu } from './ui.js';
+import { openGospelSearch, updateGospelHint } from './gospel.js';
 import { hydrateIcons, icon, esc, dateKey, debounce } from './util.js';
 
 const $ = (id) => document.getElementById(id);
@@ -97,6 +98,7 @@ function renderSidebar() {
       .filter(([k]) => k !== 'home')
       .map(([k, s]) => navItem(k, `#/${k}`, s.label, s.icon, count(s.type), `t-${s.type}`)),
     navItem('favorites', '#/favorites', 'Favoritos', 'star', entries.filter((e) => e.favorite).length),
+    navItem('gospel', '#/gospel', 'Evangelio', 'library', 0, 't-gospel'),
   ].join('');
 
   const subjectActive = route.name === 'study' ? route.parts[1] : '';
@@ -120,7 +122,7 @@ function renderSidebar() {
 
   document.querySelectorAll('.tabbar [data-space]').forEach((a) => a.classList.toggle('active', a.dataset.space === activeSpace));
 
-  const titles = { favorites: 'Favoritos', tag: 'Etiqueta', search: 'Buscar' };
+  const titles = { favorites: 'Favoritos', tag: 'Etiqueta', search: 'Buscar', gospel: 'Evangelio' };
   $('mobileTitle').textContent = route.name === 'n' ? '' : SPACES[route.name]?.label || titles[route.name] || '';
 
   const labels = { connecting: 'Conectando…', synced: 'Sincronizado', saving: 'Sincronizando…', offline: 'Sin conexión', error: 'Error de sincronización' };
@@ -263,10 +265,15 @@ function bindEvents() {
       e.preventDefault();
       capture(e.target);
     }
+    if (e.target.matches('[data-gospel-search]')) {
+      e.preventDefault();
+      openGospelSearch(e.target);
+    }
   });
   view.addEventListener('input', (e) => {
     if (e.target.matches('[data-capture] textarea')) autosizeCapture(e.target);
     if (e.target.id === 'searchInput') updateSearch(e.target.value);
+    if (e.target.matches('[data-gospel-search] input')) updateGospelHint(e.target);
   });
 
   document.addEventListener('keydown', (e) => {
