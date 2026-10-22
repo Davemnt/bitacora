@@ -2,7 +2,7 @@
 
 import * as store from './store.js';
 import { MAX_DOC_BYTES } from './store.js';
-import { TYPE_INFO, SPACES, normalizeUrl } from './types.js';
+import { TYPE_INFO, SPACES, PUBLIC_TYPES, normalizeUrl } from './types.js';
 import { autolinkAtCaret, linkifyRefs } from './gospel.js';
 import { toast, openMenu, confirmDialog, promptDialog, openModal } from './ui.js';
 import {
@@ -17,7 +17,11 @@ const PLACEHOLDERS = {
   clip: ['Título (opcional)', 'Pega aquí la cita o el texto…'],
   list: ['Nombre de la lista', 'Notas (opcional)'],
   link: ['Título del enlace', '¿Por qué lo guardas? (opcional)'],
+  private: ['Título (opcional)', 'Escribe con confianza: solo tú puedes leer esto…'],
 };
+
+/** Entradas con fecha y ánimo: el diario y las privadas. */
+const isDiary = (type) => type === 'journal' || type === 'private';
 
 const drafts = new Map(); // notas nuevas aún sin guardar
 let current = null; // { entry, persisted, root, onBack }
@@ -116,7 +120,7 @@ function render(view) {
         </nav>
         <span class="grow"></span>
         <span class="save-state">${current.persisted ? '' : 'Borrador'}</span>
-        <button class="icon-btn ${e.favorite ? 'on-fav' : ''}" data-act="fav" aria-pressed="${e.favorite}" aria-label="Favorito" title="Favorito">${icon('star')}</button>
+        ${e.type === 'private' ? `<span class="private-badge" title="Cifrada con tu código privado">${icon('lock')}Cifrada</span>` : `<button class="icon-btn ${e.favorite ? 'on-fav' : ''}" data-act="fav" aria-pressed="${e.favorite}" aria-label="Favorito" title="Favorito">${icon('star')}</button>`}
         <button class="icon-btn" data-act="more" aria-label="Más opciones">${icon('more')}</button>
       </div>
 
@@ -124,9 +128,9 @@ function render(view) {
         <textarea class="title-input" rows="1" placeholder="${titlePh}" aria-label="Título" maxlength="200">${esc(e.title)}</textarea>
 
         <div class="props">
-          ${prop('layers', 'Tipo', `<select class="prop-select" data-type>${Object.entries(TYPE_INFO).map(([t, i]) => `<option value="${t}" ${t === e.type ? 'selected' : ''}>${i.label}</option>`).join('')}</select>`)}
-          ${e.type === 'journal' ? prop('calendar', 'Fecha', `<label class="prop-date"><span data-date-label>${esc(fmtLong(e.date))}</span><input type="date" value="${e.date}" data-date aria-label="Fecha" /></label>`) : ''}
-          ${e.type === 'journal' ? prop('smile', 'Ánimo', `<div class="moods" role="radiogroup" aria-label="Estado de ánimo">${MOODS.map((m) => `<button role="radio" aria-checked="${e.mood === m.value}" aria-label="${m.label}" title="${m.label}" class="mood-opt ${e.mood === m.value ? 'on' : ''}" data-mood="${m.value}">${moodIcon(m.value)}</button>`).join('')}<span class="mood-name">${e.mood ? MOODS[e.mood - 1].label : ''}</span></div>`) : ''}
+          ${e.type === 'private' ? '' : prop('layers', 'Tipo', `<select class="prop-select" data-type>${PUBLIC_TYPES.map(([t, i]) => `<option value="${t}" ${t === e.type ? 'selected' : ''}>${i.label}</option>`).join('')}</select>`)}
+          ${isDiary(e.type) ? prop('calendar', 'Fecha', `<label class="prop-date"><span data-date-label>${esc(fmtLong(e.date))}</span><input type="date" value="${e.date}" data-date aria-label="Fecha" /></label>`) : ''}
+          ${isDiary(e.type) ? prop('smile', 'Ánimo', `<div class="moods" role="radiogroup" aria-label="Estado de ánimo">${MOODS.map((m) => `<button role="radio" aria-checked="${e.mood === m.value}" aria-label="${m.label}" title="${m.label}" class="mood-opt ${e.mood === m.value ? 'on' : ''}" data-mood="${m.value}">${moodIcon(m.value)}</button>`).join('')}<span class="mood-name">${e.mood ? MOODS[e.mood - 1].label : ''}</span></div>`) : ''}
           ${e.type === 'note' ? prop('study', 'Materia', `<select class="prop-select" data-subject><option value="">Sin materia</option>${store.getState().notebooks.map((n) => `<option value="${n.id}" ${n.id === e.category ? 'selected' : ''}>${esc(n.name)}</option>`).join('')}<option value="__new">+ Nueva materia…</option></select>`) : ''}
           ${e.type === 'clip' ? prop('user', 'Autor', `<input class="prop-input" data-src="author" value="${esc(e.source.author)}" placeholder="Vacío" />`) : ''}
           ${e.type === 'clip' ? prop('book', 'Obra', `<input class="prop-input" data-src="work" value="${esc(e.source.work)}" placeholder="Libro, artículo, vídeo…" />`) : ''}
@@ -258,16 +262,42 @@ function bind() {
 
   root.querySelector('[data-act="back"]').addEventListener('click', () => current.onBack?.());
 
-  root.querySelector('[data-act="fav"]').addEventListener('click', (ev) => {
+  root.querySelector('[data-act="fav"]')?.addEventListener('click', (ev) => {
     e().favorite = !e().favorite;
     ev.currentTarget.classList.toggle('on-fav', e().favorite);
     ev.currentTarget.setAttribute('aria-pressed', e().favorite);
     changed();
   });
 
+  const makePrivate = () => {
+    if (!store.getState().privateOpen) {
+      toast('Primero abre tu Diario personal con su código', 'error');
+      return;
+    }
+    current.entry = store.toPrivate(e());
+    render(root.parentElement);
+    changed();
+    saveLater.flush();
+    toast('Movida a tu Diario personal, cifrada', 'success');
+  };
+  const makePublic = async () => {
+    const ok = await confirmDialog({
+      title: 'Sacar del Diario personal',
+      message: 'La entrada se guardará sin cifrar y volverá a verse en el resto de la app.',
+      confirmText: 'Sacar',
+    });
+    if (!ok || !current) return;
+    current.entry = store.toPublic(e());
+    render(root.parentElement);
+    changed();
+    saveLater.flush();
+    toast('Ya no está en tu Diario personal');
+  };
+
   root.querySelector('[data-act="more"]').addEventListener('click', (ev) => {
     openMenu(ev.currentTarget, [
-      {
+      // Lo privado nunca se muestra en Inicio
+      e().type !== 'private' && {
         label: e().pinned ? 'Quitar de Inicio' : 'Fijar en Inicio',
         icon: 'pin',
         onSelect: () => {
@@ -276,10 +306,13 @@ function bind() {
           toast(e().pinned ? 'Fijado en Inicio' : 'Ya no está fijado');
         },
       },
+      e().type === 'private'
+        ? { label: 'Sacar del Diario personal', icon: 'book', onSelect: makePublic }
+        : { label: 'Mover al Diario personal', icon: 'lock', onSelect: makePrivate },
       { label: 'Imprimir o guardar PDF', icon: 'printer', onSelect: () => printEntry(e()) },
       '-',
       { label: 'Eliminar', icon: 'trash', danger: true, onSelect: removeEntry },
-    ]);
+    ].filter(Boolean));
   });
 
   title.addEventListener('input', () => {
@@ -295,7 +328,12 @@ function bind() {
   });
 
   // Propiedades
-  root.querySelector('[data-type]').addEventListener('change', (ev) => {
+  root.querySelector('[data-type]')?.addEventListener('change', (ev) => {
+    // Elegir «Entrada de diario» la pasa al Diario personal
+    if (ev.target.value === 'journal') {
+      ev.target.value = e().type;
+      return makePrivate();
+    }
     e().type = ev.target.value;
     const view = root.parentElement;
     render(view);
@@ -670,7 +708,7 @@ async function removeEntry() {
 export function printEntry(entry) {
   const subject = entry.type === 'note' && store.getNotebook(entry.category);
   const photos = entry.attachments.filter((a) => a.type?.startsWith('image/'));
-  const meta = [TYPE_INFO[entry.type].label, entry.type === 'journal' ? fmtLong(entry.date) : fmtShort(entry.createdAt.slice(0, 10)), subject?.name].filter(Boolean);
+  const meta = [TYPE_INFO[entry.type].label, isDiary(entry.type) ? fmtLong(entry.date) : fmtShort(entry.createdAt.slice(0, 10)), subject?.name].filter(Boolean);
   const src = [entry.source.author, entry.source.work].filter(Boolean).join(', ');
   let el = document.getElementById('printRoot');
   if (!el) {

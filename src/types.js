@@ -7,11 +7,17 @@ export const TYPE_INFO = {
   clip: { label: 'Recorte', short: 'Recorte', icon: 'quote-mark', space: 'clips', newLabel: 'Recorte o cita' },
   list: { label: 'Lista', short: 'Lista', icon: 'checklist', space: 'lists', newLabel: 'Lista' },
   link: { label: 'Enlace', short: 'Enlace', icon: 'link', space: 'links', newLabel: 'Enlace' },
+  // Cifrada con su propio código; solo se crea y se ve dentro de la sección Privado
+  private: { label: 'Entrada de diario personal', short: 'Diario personal', icon: 'lock', space: 'private', newLabel: 'Entrada de diario', hidden: true },
 };
+
+/** Tipos que se ofrecen al crear o cambiar el tipo de una nota. */
+export const PUBLIC_TYPES = Object.entries(TYPE_INFO).filter(([, info]) => !info.hidden);
 
 export const SPACES = {
   home: { label: 'Inicio', icon: 'home' },
-  journal: { label: 'Diario', icon: 'book', type: 'journal', blurb: 'Lo que vives, día a día.' },
+  private: { label: 'Diario personal', icon: 'lock', type: 'private', blurb: 'Tu diario, cifrado con su propio código.' },
+  journal: { label: 'Diario sin cifrar', icon: 'book', type: 'journal', blurb: 'Entradas de antes del Diario personal.' },
   study: { label: 'Estudio', icon: 'study', type: 'note', blurb: 'Apuntes organizados por materia.' },
   ideas: { label: 'Ideas', icon: 'idea', type: 'idea', blurb: 'Pensamientos sueltos, capturados al vuelo.' },
   clips: { label: 'Recortes', icon: 'quote-mark', type: 'clip', blurb: 'Citas y textos que encontraste por ahí.' },

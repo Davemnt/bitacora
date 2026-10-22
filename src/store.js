@@ -15,7 +15,8 @@ import {
   deleteDoc,
   onSnapshot,
 } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js';
-import { dateKey, htmlToText, plainToHtml, countWords, uid } from './util.js';
+import { dateKey, htmlToText, plainToHtml, countWords, uid, esc } from './util.js';
+import * as vault from './vault.js';
 
 const firebaseConfig = {
   apiKey: 'AIzaSyBURDTLh6yjCaRg6V2PhudIuOTg7OZE87k',
@@ -47,6 +48,10 @@ const state = {
   notebooks: [],
   ready: false,
   status: 'connecting', // connecting | synced | saving | offline | error
+  // Sección Privado: sus entradas nunca entran en `entries`, así no aparecen en otras vistas
+  privateEntries: [], // descifradas; solo mientras está abierta
+  privateCount: 0,
+  privateOpen: false,
 };
 const listeners = new Set();
 
@@ -62,6 +67,7 @@ export const getState = () => state;
 // ---------- Normalización ----------
 
 export const TYPES = ['journal', 'note', 'idea', 'clip', 'list', 'link'];
+export const PRIVATE = 'private';
 
 function normalizeEntry(d) {
   const createdAt = d.createdAt || new Date().toISOString();
@@ -71,7 +77,8 @@ function normalizeEntry(d) {
   return {
     id: d.id,
     // Las notas de la versión anterior no tienen tipo: se tratan como notas de estudio
-    type: TYPES.includes(d.type) ? d.type : 'note',
+    type: TYPES.includes(d.type) || d.type === PRIVATE ? d.type : 'note',
+    from: d.from || '', // tipo que tenía una entrada antes de pasar al Diario personal
     title: d.title === 'Sin titulo' ? '' : d.title || '',
     html,
     content,
@@ -118,11 +125,20 @@ export function start() {
     collection(db, 'notes'),
     { includeMetadataChanges: true },
     (snap) => {
-      state.entries = sortEntries(snap.docs.map((s) => normalizeEntry({ id: s.id, ...s.data() })));
+      const plain = [];
+      privateDocs.clear();
+      snap.docs.forEach((s) => {
+        const d = { id: s.id, ...s.data() };
+        if (d.type === PRIVATE) privateDocs.set(d.id, d);
+        else plain.push(normalizeEntry(d));
+      });
+      state.entries = sortEntries(plain);
+      state.privateCount = privateDocs.size;
       state.ready = true;
       updateStatus(snap.metadata);
       if (!snap.metadata.fromCache) migrateLegacyLocalNotes();
       emit();
+      if (vault.isOpen()) refreshPrivate();
     },
     (err) => {
       console.error(err);
@@ -174,7 +190,7 @@ async function migrateLegacyLocalNotes() {
 // ---------- Entradas ----------
 
 export function getEntry(id) {
-  return state.entries.find((e) => e.id === id);
+  return state.entries.find((e) => e.id === id) || state.privateEntries.find((e) => e.id === id);
 }
 
 export function newEntry(type = 'note', fields = {}) {
@@ -219,6 +235,7 @@ export function docSize(data) {
 /** Guarda una entrada. Devuelve el documento escrito; lanza si excede el límite de tamaño. */
 export function saveEntry(entry) {
   const data = entryToDoc(entry);
+  if (entry.type === PRIVATE) return savePrivate({ ...data, from: entry.from || '' });
   if (docSize(data) > MAX_DOC_BYTES) {
     const err = new Error('La entrada supera 1 MB. Quita alguna foto o archivo.');
     err.code = 'too-large';
@@ -235,7 +252,154 @@ export function patchEntry(id, fields) {
 }
 
 export function deleteEntry(id) {
+  decrypted.delete(id);
   return deleteDoc(doc(db, 'notes', id)).catch(onWriteError);
+}
+
+// ---------- Privado (cifrado) ----------
+
+const privateDocs = new Map(); // id → documento cifrado tal como está en Firestore
+const decrypted = new Map(); // id → { iv, entry }; caché para no descifrar dos veces lo mismo
+const privateWrites = new Map(); // id → promesa; mantiene el orden de las escrituras de cada entrada
+const VAULT_DOC = () => doc(db, 'config', 'privateVault');
+
+export const isPrivateId = (id) => privateDocs.has(id);
+
+function sortPrivate(list) {
+  return list.sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
+}
+
+/** Descifra las entradas privadas nuevas o cambiadas. */
+async function refreshPrivate() {
+  const out = [];
+  for (const d of [...privateDocs.values()]) {
+    let cached = decrypted.get(d.id);
+    if (!cached || cached.iv !== d.enc?.iv) {
+      try {
+        const fields = await vault.decrypt(d.enc);
+        cached = { iv: d.enc.iv, entry: normalizeEntry({ ...fields, id: d.id, type: PRIVATE, createdAt: d.createdAt, updatedAt: d.updatedAt }) };
+        decrypted.set(d.id, cached);
+      } catch (err) {
+        if (!vault.isOpen()) return; // se cerró mientras descifraba
+        console.error('No se pudo descifrar la entrada privada', d.id, err);
+        continue;
+      }
+    }
+    out.push(cached.entry);
+  }
+  if (!vault.isOpen()) return;
+  state.privateEntries = sortPrivate(out);
+  emit();
+}
+
+function savePrivate(data) {
+  const { id, createdAt, updatedAt, title, html, content, words, date, mood, tags, attachments, from } = data;
+  const payload = { title, html, content, words, date, mood, tags, attachments, from };
+  // El texto cifrado en base64 ocupa alrededor de 1,34 veces el original
+  if (docSize(payload) * 1.34 + 2000 > MAX_DOC_BYTES) {
+    const err = new Error('La entrada supera 1 MB. Quita alguna foto o archivo.');
+    err.code = 'too-large';
+    throw err;
+  }
+  if (!vault.isOpen()) throw new Error('La sección Privado está cerrada. Ábrela para guardar.');
+  const seal = vault.sealer();
+  const prev = privateWrites.get(id) || Promise.resolve();
+  const next = prev
+    .then(async () => {
+      const box = await seal(payload);
+      // Sin await: Firestore aplica el cambio localmente al instante y lo sube cuando hay conexión
+      setDoc(doc(db, 'notes', id), { id, type: PRIVATE, enc: box, createdAt, updatedAt }).catch(onWriteError);
+    })
+    .catch(onWriteError);
+  privateWrites.set(id, next);
+  return data;
+}
+
+/** Configuración del cofre (sal y verificador). Lanza si no se puede consultar. */
+export async function fetchVaultConfig(timeoutMs = 6000) {
+  const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), timeoutMs));
+  const snap = await Promise.race([getDoc(VAULT_DOC()), timeout]);
+  return snap.exists() ? snap.data() : null;
+}
+
+export async function setupPrivate(code) {
+  const config = await vault.createVault(code);
+  setDoc(VAULT_DOC(), { ...config, createdAt: new Date().toISOString() }).catch(onWriteError);
+  state.privateOpen = true;
+  emit();
+  await refreshPrivate();
+}
+
+export async function unlockPrivate(code, config) {
+  const ok = await vault.openVault(code, config);
+  if (ok) {
+    state.privateOpen = true;
+    await refreshPrivate();
+    emit();
+  }
+  return ok;
+}
+
+export function lockPrivate() {
+  vault.closeVault();
+  decrypted.clear();
+  state.privateEntries = [];
+  state.privateOpen = false;
+  emit();
+}
+
+/** Convierte cualquier entrada en una del Diario personal; listas, autores y enlaces pasan al texto. */
+export function toPrivate(e) {
+  if (e.type === PRIVATE) return e;
+  let html = e.html;
+  const items = e.items.filter((i) => i.text.trim());
+  if (items.length) html = `<ul>${items.map((i) => `<li>${i.done ? '✓ ' : ''}${esc(i.text)}</li>`).join('')}</ul>${html}`;
+  const author = [e.source.author, e.source.work].filter(Boolean).join(', ');
+  const link = e.url || e.source.url;
+  if (author || link) {
+    html += `<p>${author ? '— ' + esc(author) : ''}${link ? ` <a href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(link)}</a>` : ''}</p>`;
+  }
+  return {
+    ...e, type: PRIVATE, from: e.type, html, items: [], url: '', category: '', favorite: false, pinned: false,
+    source: { author: '', work: '', url: '' },
+  };
+}
+
+/** Saca una entrada del Diario personal: vuelve a su tipo de texto original, sin cifrar. */
+export function toPublic(e) {
+  const back = ['journal', 'note', 'idea', 'clip'].includes(e.from) ? e.from : 'journal';
+  return { ...e, type: back, from: '' };
+}
+
+/** Pasa al Diario personal todas las entradas del diario sin cifrar. Devuelve cuántas. */
+export function moveJournalToPrivate() {
+  const list = state.entries.filter((e) => e.type === 'journal');
+  list.forEach((e) => saveEntry(toPrivate(e)));
+  return list.length;
+}
+
+/** Copia de seguridad de lo privado: tal cual, cifrado. */
+export async function privateBackup() {
+  if (!privateDocs.size) return null;
+  return { config: await fetchVaultConfig().catch(() => null), docs: [...privateDocs.values()] };
+}
+
+/** Restaura entradas privadas cifradas. Solo si usan el mismo cofre (o no hay ninguno todavía). */
+export async function restorePrivate(backup) {
+  if (!backup?.config?.salt || !Array.isArray(backup.docs)) return 0;
+  const current = await fetchVaultConfig();
+  if (current && current.salt !== backup.config.salt) {
+    throw new Error('Las entradas privadas de la copia usan otro código y no se pueden mezclar con las actuales.');
+  }
+  if (!current) await setDoc(VAULT_DOC(), backup.config);
+  let n = 0;
+  for (const d of backup.docs) {
+    if (d?.id && d.type === PRIVATE && d.enc?.iv) {
+      setDoc(doc(db, 'notes', d.id), d).catch(onWriteError);
+      n++;
+    }
+  }
+  return n;
 }
 
 export function importEntries(list) {

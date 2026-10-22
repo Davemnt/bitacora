@@ -1,12 +1,13 @@
 // Vistas de los espacios: Inicio, Diario, Estudio, Ideas, Recortes, Listas, Enlaces y listados.
 
 import * as store from './store.js';
-import { TYPE_INFO, SPACES, domainOf } from './types.js';
+import { TYPE_INFO, SPACES, PUBLIC_TYPES, domainOf } from './types.js';
 import {
   icon, moodIcon, moodLabel, MOODS, esc, fold, highlight, excerpt, dateKey, parseKey, addDays,
   fmtLong, fmtMonthYear, fmtWeekdayShort, fmtShort, relativeDays, capitalize,
 } from './util.js';
 import { renderGospel, gospelLinks } from './gospel.js';
+import { renderPrivate } from './private.js';
 
 const PAGE_SIZE = 60;
 
@@ -19,7 +20,7 @@ export function matches(e, query) {
 }
 
 export function computeStreak(entries) {
-  const days = new Set(entries.filter((e) => e.type === 'journal').map((e) => e.date));
+  const days = new Set(entries.filter((e) => e.type === 'journal' || e.type === 'private').map((e) => e.date));
   const today = dateKey();
   let cursor = days.has(today) ? today : addDays(today, -1);
   let n = 0;
@@ -50,7 +51,7 @@ function typeIcon(type) {
 function headingOf(e) {
   if (e.title) return e.title;
   if (e.type === 'link') return domainOf(e.url) || 'Enlace sin título';
-  if (e.type === 'journal') return fmtLong(e.date);
+  if (e.type === 'journal' || e.type === 'private') return fmtLong(e.date);
   const first = (e.content || '').split('\n').find((l) => l.trim()) || '';
   return first.length > 90 ? first.slice(0, 90).trimEnd() + '…' : first || 'Sin título';
 }
@@ -92,8 +93,9 @@ function pageHead({ title, iconName, type, blurb, actions = '' }) {
 
 /** Fila compacta, para listados mixtos y espacios tipo documento. */
 export function row(e, query = '') {
+  const diary = e.type === 'journal' || e.type === 'private';
   const lead =
-    e.type === 'journal'
+    diary
       ? `<span class="row-date"><b>${parseKey(e.date).getDate()}</b><small>${esc(fmtWeekdayShort(e.date))}</small></span>`
       : typeIcon(e.type);
   let sub = '';
@@ -103,7 +105,7 @@ export function row(e, query = '') {
   else {
     // Sin título, la primera línea hace de título y el resto de resumen
     let rest = e.content || '';
-    if (!e.title && e.type !== 'journal') rest = rest.replace(/^\s*[^\n]*\n?/, '');
+    if (!e.title && !diary) rest = rest.replace(/^\s*[^\n]*\n?/, '');
     sub = rest.trim() ? highlight(excerpt(rest, query, 160), query) : '';
   }
   const thumb = e.attachments.find((a) => a.type?.startsWith('image/'));
@@ -121,10 +123,10 @@ export function row(e, query = '') {
         ${sub ? `<div class="row-sub">${sub}</div>` : ''}
       </div>
       <div class="row-meta">
-        ${e.type === 'journal' && e.mood ? `<span class="mood-sm" title="${moodLabel(e.mood)}">${moodIcon(e.mood)}</span>` : ''}
+        ${diary && e.mood ? `<span class="mood-sm" title="${moodLabel(e.mood)}">${moodIcon(e.mood)}</span>` : ''}
         ${subjectChip(e)}
         ${tagsInline(e, 2)}
-        <span class="row-when">${e.type === 'journal' ? '' : fmtWhen(e.updatedAt)}</span>
+        <span class="row-when">${diary ? '' : fmtWhen(e.updatedAt)}</span>
       </div>
       ${thumb ? `<img class="row-thumb" src="${thumb.data}" alt="" loading="lazy" />` : ''}
     </article>`;
@@ -382,17 +384,20 @@ function firstOfMonthDate(d) {
 export function renderHome(view, route, ctx) {
   const { entries, ready } = store.getState();
   const today = dateKey();
-  const journal = entries.filter((e) => e.type === 'journal');
-  const todays = journal.filter((e) => e.date === today);
+  // El calendario marca también los días del Diario personal (solo fechas, nunca títulos ni texto)
+  const privateEntries = store.getState().privateEntries;
+  const journal = entries.filter((e) => e.type === 'journal').concat(privateEntries);
+  const todays = entries.filter((e) => e.type === 'journal' && e.date === today);
+  const privateToday = privateEntries.filter((e) => e.date === today).length;
   const pinned = entries.filter((e) => e.pinned);
   const recent = entries.slice(0, ctx.limit > 60 ? ctx.limit : 15);
   const toRead = entries.filter((e) => e.type === 'link' && !e.read).slice(0, 5);
   const openLists = entries.filter((e) => e.type === 'list' && !e.pinned && e.items.some((i) => !i.done)).slice(0, 3);
-  const streak = computeStreak(entries);
+  const streak = computeStreak(journal);
   const thisMonth = entries.filter((e) => e.createdAt.slice(0, 7) === today.slice(0, 7)).length;
   const library = Object.entries(SPACES)
-    .filter(([k]) => k !== 'home')
-    .map(([k, sp]) => `<a class="lib-item t-${sp.type}" href="#/${k}">${icon(sp.icon)}<span>${sp.label}</span><b>${entries.filter((e) => e.type === sp.type).length}</b></a>`)
+    .filter(([k]) => k !== 'home' && (k !== 'journal' || entries.some((e) => e.type === 'journal')))
+    .map(([k, sp]) => `<a class="lib-item t-${sp.type}" href="#/${k}">${icon(sp.icon)}<span>${sp.label}</span><b>${k === 'private' ? '' : entries.filter((e) => e.type === sp.type).length}</b></a>`)
     .join('');
 
   view.innerHTML = `
@@ -413,7 +418,7 @@ export function renderHome(view, route, ctx) {
         <div class="dash-main">
           ${captureBox('Anota una idea o pega un enlace…', 'Pulsa <kbd>Enter</kbd> para guardar. Los enlaces van a <b>Enlaces</b>; el resto, a <b>Ideas</b>.')}
           <div class="quick-new">
-            ${Object.entries(TYPE_INFO)
+            ${PUBLIC_TYPES
               .map(([t, info]) => `<button class="quick-btn" data-new="${t}">${typeIcon(t)}<span>${info.newLabel}</span></button>`)
               .join('')}
           </div>
@@ -429,10 +434,12 @@ export function renderHome(view, route, ctx) {
           ${widget(
             'Diario de hoy',
             'book',
-            todays.length
+            privateToday
+              ? `<a class="today-cta" href="#/private">${icon('lock')}<span><b>Hoy escribiste ${privateToday} ${privateToday === 1 ? 'entrada' : 'entradas'}</b><small>En tu Diario personal</small></span>${icon('chevron-right')}</a>`
+              : todays.length
               ? `<div class="rows rows-compact">${todays.map((e) => row(e)).join('')}</div>`
               : `<button class="today-cta" data-new="journal">${icon('pen')}<span><b>¿Qué tal tu día?</b><small>Aún no has escrito hoy.</small></span>${icon('chevron-right')}</button>`,
-            '<a class="link-btn" href="#/journal">Ver diario</a>',
+            '<a class="link-btn" href="#/private">Ver diario</a>',
           )}
           ${widget('Calendario', 'calendar', miniCal(journal, firstOfMonthDate(new Date())))}
           ${pinned.length ? widget('Fijado', 'pin', `<div class="rows rows-compact">${pinned.map((e) => row(e)).join('')}</div>`) : ''}
@@ -449,6 +456,9 @@ export function renderHome(view, route, ctx) {
 
 export function renderJournal(view, route, ctx) {
   const all = store.getState().entries.filter((e) => e.type === 'journal');
+  const notice = all.length
+    ? `<div class="private-migrate">${icon('lock')}<span>Tu diario ahora es <b>personal y cifrado</b>. Estas ${all.length} ${all.length === 1 ? 'entrada sigue' : 'entradas siguen'} sin cifrar.</span><button class="btn btn-primary btn-sm" data-private-migrate>Pasarlas al Diario personal</button></div>`
+    : '';
   const list = all.slice().sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
   const mode = route.params.get('modo') === 'calendario' ? 'cal' : 'list';
   const streak = computeStreak(all);
@@ -464,7 +474,7 @@ export function renderJournal(view, route, ctx) {
   const head = pageHead({ title: 'Diario', iconName: 'book', type: 'journal', blurb: SPACES.journal.blurb, actions: (mode === 'list' ? layoutToggle() : '') + toggle + newButton('journal', 'Entrada') });
 
   if (mode === 'cal') {
-    view.innerHTML = `<div class="page page-dash">${head}${store.getState().ready ? calendar(list, ctx) : loading()}</div>`;
+    view.innerHTML = `<div class="page page-dash">${head}${notice}${store.getState().ready ? calendar(list, ctx) : loading()}</div>`;
     return;
   }
 
@@ -491,7 +501,7 @@ export function renderJournal(view, route, ctx) {
 
   view.innerHTML = `
     <div class="page page-dash">
-      ${head}
+      ${head}${notice}
       <div class="dash">
         <div class="dash-main">${body}</div>
         <aside class="dash-side">
@@ -672,4 +682,5 @@ export const VIEWS = {
   tag: renderTag,
   search: renderSearch,
   gospel: renderGospel,
+  private: renderPrivate,
 };

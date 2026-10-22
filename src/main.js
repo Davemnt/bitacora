@@ -4,10 +4,11 @@ import * as store from './store.js';
 import { showLock, isUnlocked, lockSession, markActive, getAutolock } from './lock.js';
 import { createDraft, renderNote, leaveNote, isEditing } from './editor.js';
 import { VIEWS, setLayout } from './views.js';
-import { TYPE_INFO, SPACES, normalizeUrl } from './types.js';
+import { TYPE_INFO, SPACES, PUBLIC_TYPES, normalizeUrl } from './types.js';
 import { openSettings, newSubject, editSubjectMenu, applyTheme, getThemePref, setThemePref } from './settings.js';
 import { toast, bindTooltips, openMenu } from './ui.js';
 import { openGospelSearch, updateGospelHint } from './gospel.js';
+import { submitPrivate, migrateJournal } from './private.js';
 import { hydrateIcons, icon, esc, dateKey, debounce } from './util.js';
 
 const $ = (id) => document.getElementById(id);
@@ -44,6 +45,7 @@ function onRouteChange() {
   const prev = route;
   route = parseRoute();
   inAppNavigations++;
+  if (route.name !== 'private') pendingDiary = null;
   if (prev.name === 'n' && !(route.name === 'n' && route.parts[1] === prev.parts[1])) leaveNote();
   if (prev.name !== route.name || prev.parts[1] !== route.parts[1]) ctx.limit = 60;
   closeSidebar();
@@ -63,6 +65,11 @@ function render(resetScroll = false) {
 
   if (route.name === 'n') {
     const id = route.parts[1];
+    if (store.isPrivateId(id) && !store.getState().privateOpen) {
+      history.replaceState(null, '', '#/private');
+      route = parseRoute();
+      return render(resetScroll);
+    }
     const ok = renderNote(view, id, { onBack: goBack });
     if (!ok) {
       view.innerHTML = store.getState().ready
@@ -79,6 +86,11 @@ function render(resetScroll = false) {
 
 /** Al recibir datos nuevos: no se repinta la nota abierta para no interrumpir la escritura. */
 function onData() {
+  if (pendingDiary && store.getState().privateOpen) {
+    const fields = pendingDiary;
+    pendingDiary = null;
+    return newOf('private', fields);
+  }
   if (route.name === 'n' && isEditing(route.parts[1])) renderSidebar();
   else render();
 }
@@ -95,8 +107,9 @@ function renderSidebar() {
   $('spaceNav').innerHTML = [
     navItem('home', '#/', 'Inicio', 'home'),
     ...Object.entries(SPACES)
-      .filter(([k]) => k !== 'home')
-      .map(([k, s]) => navItem(k, `#/${k}`, s.label, s.icon, count(s.type), `t-${s.type}`)),
+      // El diario sin cifrar solo se muestra mientras queden entradas por pasar al Diario personal
+      .filter(([k]) => k !== 'home' && (k !== 'journal' || count('journal')))
+      .map(([k, s]) => navItem(k, `#/${k}`, s.label, s.icon, k === 'private' ? store.getState().privateEntries.length : count(s.type), `t-${s.type}`)),
     navItem('favorites', '#/favorites', 'Favoritos', 'star', entries.filter((e) => e.favorite).length),
     navItem('gospel', '#/gospel', 'Evangelio', 'library', 0, 't-gospel'),
   ].join('');
@@ -134,7 +147,18 @@ function renderSidebar() {
 
 // ---------- Crear ----------
 
+let pendingDiary = null; // entrada de diario pedida con el Diario personal cerrado
+
 function newOf(type, fields = {}) {
+  // Las entradas de diario siempre van al Diario personal, cifradas
+  if (type === 'journal' || type === 'private') {
+    if (!store.getState().privateOpen) {
+      pendingDiary = fields;
+      go('#/private');
+      return;
+    }
+    type = 'private';
+  }
   const id = createDraft(type, fields);
   go(`#/n/${id}`);
 }
@@ -142,7 +166,7 @@ function newOf(type, fields = {}) {
 function openNewMenu(anchor) {
   openMenu(
     anchor,
-    Object.entries(TYPE_INFO).map(([t, info]) => ({ label: info.newLabel, icon: info.icon, onSelect: () => newOf(t) })),
+    PUBLIC_TYPES.map(([t, info]) => ({ label: info.newLabel, icon: info.icon, onSelect: () => newOf(t) })),
   );
 }
 
@@ -195,6 +219,7 @@ function bindEvents() {
     if (t.matches('a[href^="#/"]')) return closeSidebar();
 
     const d = t.dataset;
+    if ('privateMigrate' in d) return migrateJournal();
     if (d.check) return toggleItem(d.check);
     if (d.layout) {
       setLayout(d.layout);
@@ -245,6 +270,8 @@ function bindEvents() {
         return setThemePref(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
       case 'lock':
         return lockNow();
+      case 'lock-private':
+        return lockPrivateNow();
     }
   });
 
@@ -268,6 +295,10 @@ function bindEvents() {
     if (e.target.matches('[data-gospel-search]')) {
       e.preventDefault();
       openGospelSearch(e.target);
+    }
+    if (e.target.matches('[data-private-form]')) {
+      e.preventDefault();
+      submitPrivate(e.target);
     }
   });
   view.addEventListener('input', (e) => {
@@ -330,8 +361,20 @@ function closeSidebar() {
 
 // ---------- Bloqueo ----------
 
+/** Cierra la sección Privado; si había una entrada privada abierta, se guarda antes y se vuelve a la sección. */
+function lockPrivateNow() {
+  if (route.name === 'n' && store.getEntry(route.parts[1])?.type === 'private') {
+    leaveNote();
+    history.replaceState(null, '', '#/private');
+    route = parseRoute();
+  }
+  store.lockPrivate();
+  render(true);
+}
+
 async function lockNow() {
   leaveNote();
+  store.lockPrivate();
   closeSidebar();
   lockSession();
   $('app').hidden = true;

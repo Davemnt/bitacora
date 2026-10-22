@@ -216,11 +216,12 @@ function changePinDialog() {
 
 // ---------- Exportar / importar ----------
 
-function exportData(kind) {
+async function exportData(kind) {
   const { entries, notebooks } = store.getState();
   const stamp = dateKey();
   if (kind === 'json') {
-    const data = { app: 'bitacora', version: 2, exportedAt: new Date().toISOString(), notebooks, entries };
+    // Lo privado viaja cifrado, tal como está guardado; el texto (.md) no lo incluye
+    const data = { app: 'bitacora', version: 2, exportedAt: new Date().toISOString(), notebooks, entries, private: await store.privateBackup() };
     downloadFile(`bitacora-${stamp}.json`, JSON.stringify(data, null, 2), 'application/json');
   } else {
     const md = entries
@@ -256,8 +257,16 @@ async function importData(input) {
     });
     if (!ok) return;
     (data.notebooks || data.categories || []).forEach((nb) => nb?.id && nb.name && store.saveNotebook(nb));
-    const n = store.importEntries(entries);
-    toast(`${n} entradas restauradas`, 'success');
+    const n = store.importEntries(entries.filter((e) => e?.type !== 'private'));
+    let p = 0;
+    if (data.private) {
+      try {
+        p = await store.restorePrivate(data.private);
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    }
+    toast(`${n} entradas restauradas${p ? ` y ${p} privadas` : ''}`, 'success');
   } catch (err) {
     console.error(err);
     toast('No se pudo leer el archivo de copia', 'error');
