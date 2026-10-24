@@ -66,7 +66,7 @@ export const getState = () => state;
 
 // ---------- Normalización ----------
 
-export const TYPES = ['journal', 'note', 'idea', 'clip', 'list', 'link'];
+export const TYPES = ['journal', 'note', 'meeting', 'idea', 'clip', 'list', 'link'];
 export const PRIVATE = 'private';
 
 function normalizeEntry(d) {
@@ -103,6 +103,7 @@ function normalizeNotebook(d, i) {
   return {
     id: d.id,
     name: d.name || 'Sin nombre',
+    kind: d.kind === 'meeting' ? 'meeting' : 'subject', // materia de estudio o grupo de reuniones
     color: d.color || NOTEBOOK_COLORS[i % NOTEBOOK_COLORS.length],
     icon: d.icon || '',
     createdAt: d.createdAt || '',
@@ -433,6 +434,7 @@ export function saveNotebook(nb) {
   const data = {
     id: nb.id || uid(),
     name: nb.name.trim(),
+    kind: nb.kind === 'meeting' ? 'meeting' : 'subject',
     color: nb.color || NOTEBOOK_COLORS[state.notebooks.length % NOTEBOOK_COLORS.length],
     icon: nb.icon || '',
     createdAt: nb.createdAt || new Date().toISOString(),
@@ -445,6 +447,9 @@ export async function deleteNotebook(id) {
   for (const e of state.entries.filter((x) => x.category === id)) patchEntry(e.id, { category: '' });
   await deleteDoc(doc(db, 'categories', id)).catch(onWriteError);
 }
+
+export const subjects = () => state.notebooks.filter((n) => n.kind !== 'meeting');
+export const meetingGroups = () => state.notebooks.filter((n) => n.kind === 'meeting');
 
 export function getNotebook(id) {
   return state.notebooks.find((n) => n.id === id);

@@ -1,4 +1,4 @@
-# Mi Bitacora
+# Bitácora
 
 Aplicacion web de bitacora desplegada con Firebase Hosting.
 
@@ -24,6 +24,7 @@ No hay paso de compilacion: son modulos ES nativos.
 | `src/editor.js` | Pagina de nota con propiedades por tipo y guardado automatico |
 | `src/views.js` | Vistas: Inicio, Diario, Estudio, Ideas, Recortes, Listas, Enlaces, busqueda |
 | `src/gospel.js` | Biblioteca del Evangelio: accesos a churchofjesuschrist.org y referencias de escrituras (p. ej. "Alma 32:21") convertidas en enlaces |
+| `src/meetings.js` | Reuniones: grupos (p. ej. «Presidencia de estaca»), apuntes y seguimiento de compromisos |
 | `src/private.js` | Sección Privado: crear/abrir con su propio código y lista de entradas |
 | `src/vault.js` | Cifrado de lo privado (AES-GCM 256 con clave derivada del código, PBKDF2-SHA-256); la clave solo vive en memoria |
 | `src/settings.js` | Ajustes, materias y copias de seguridad |

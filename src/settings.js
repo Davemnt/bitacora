@@ -1,7 +1,7 @@
 // Ajustes: seguridad, apariencia, materias y copias de seguridad.
 
 import * as store from './store.js';
-import { verifyPin, savePin, getAutolock, setAutolock } from './lock.js';
+import { verifyPin, savePin, getAutolock, setAutolock, getHideLock, setHideLock } from './lock.js';
 import { openModal, toast, confirmDialog, promptDialog, openMenu } from './ui.js';
 import { TYPE_INFO } from './types.js';
 import { icon, esc, downloadFile, dateKey, fmtLong, htmlToText } from './util.js';
@@ -34,6 +34,7 @@ export function openSettings() {
     render(body) {
       const theme = getThemePref();
       const autolock = getAutolock();
+      const hideLock = getHideLock();
       body.innerHTML = `
         <section class="set-section">
           <h3>Apariencia</h3>
@@ -51,10 +52,18 @@ export function openSettings() {
             <button class="btn btn-ghost btn-sm" data-change-pin>Cambiar PIN</button>
           </div>
           <div class="set-row">
-            <div><strong>Bloqueo automático</strong><p class="muted">Pide el PIN tras un tiempo sin usar la app.</p></div>
+            <div><strong>Sin actividad</strong><p class="muted">Pide el PIN tras un tiempo sin usar la app.</p></div>
             <select class="select select-sm" data-autolock>
-              ${[[0, 'Nunca'], [5, '5 minutos'], [15, '15 minutos'], [60, '1 hora']]
+              ${[[5, '5 minutos'], [10, '10 minutos'], [15, '15 minutos'], [30, '30 minutos'], [60, '1 hora'], [0, 'Nunca']]
                 .map(([v, l]) => `<option value="${v}" ${autolock === v ? 'selected' : ''}>${l}</option>`)
+                .join('')}
+            </select>
+          </div>
+          <div class="set-row">
+            <div><strong>Al salir de la app</strong><p class="muted">Al bloquear el teléfono o cambiar de app o pestaña. Al cerrar el navegador siempre se bloquea.</p></div>
+            <select class="select select-sm" data-hide-lock>
+              ${[[0, 'Bloquear al instante'], [1, 'Tras 1 minuto'], [5, 'Tras 5 minutos'], [-1, 'No bloquear']]
+                .map(([v, l]) => `<option value="${v}" ${hideLock === v ? 'selected' : ''}>${l}</option>`)
                 .join('')}
             </select>
           </div>
@@ -77,7 +86,8 @@ export function openSettings() {
         </section>`;
 
       const renderNotebooks = () => {
-        const { notebooks, entries } = store.getState();
+        const { entries } = store.getState();
+        const notebooks = store.subjects();
         body.querySelector('[data-nb-list]').innerHTML = notebooks.length
           ? notebooks
               .map((n) => `
@@ -136,6 +146,9 @@ export function openSettings() {
         } else if ('autolock' in e.target.dataset) {
           setAutolock(Number(e.target.value));
           toast('Bloqueo automático actualizado', 'success');
+        } else if ('hideLock' in e.target.dataset) {
+          setHideLock(Number(e.target.value));
+          toast('Bloqueo al salir actualizado', 'success');
         } else if ('importInput' in e.target.dataset) {
           importData(e.target);
         }
@@ -237,7 +250,7 @@ async function exportData(kind) {
         return `## ${heading}\n_${meta}_\n\n${e.type === 'list' ? items + '\n\n' : ''}${e.type === 'list' ? htmlToText(e.html) : e.content}\n`;
       })
       .join('\n---\n\n');
-    downloadFile(`bitacora-${stamp}.md`, `# Mi Bitácora\n\n${md}`, 'text/markdown');
+    downloadFile(`bitacora-${stamp}.md`, `# Bitácora\n\n${md}`, 'text/markdown');
   }
   toast('Copia descargada', 'success');
 }

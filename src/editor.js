@@ -17,6 +17,7 @@ const PLACEHOLDERS = {
   clip: ['Título (opcional)', 'Pega aquí la cita o el texto…'],
   list: ['Nombre de la lista', 'Notas (opcional)'],
   link: ['Título del enlace', '¿Por qué lo guardas? (opcional)'],
+  meeting: ['Tema de la reunión', 'Apuntes de la reunión…'],
   private: ['Título (opcional)', 'Escribe con confianza: solo tú puedes leer esto…'],
 };
 
@@ -107,7 +108,7 @@ function render(view) {
   const e = current.entry;
   const info = TYPE_INFO[e.type];
   const space = SPACES[info.space];
-  const subject = e.type === 'note' && store.getNotebook(e.category);
+  const subject = (e.type === 'note' || e.type === 'meeting') && store.getNotebook(e.category);
   const [titlePh, bodyPh] = PLACEHOLDERS[e.type];
 
   view.innerHTML = `
@@ -116,7 +117,7 @@ function render(view) {
         <button class="icon-btn" data-act="back" aria-label="Volver">${icon('arrow-left')}</button>
         <nav class="crumbs" aria-label="Ubicación">
           <a href="#/${info.space}"><span class="type-ic t-${e.type}">${icon(space.icon)}</span>${space.label}</a>
-          ${subject ? `<span class="crumb-sep">/</span><a href="#/study/${subject.id}">${esc(subject.name)}</a>` : ''}
+          ${subject ? `<span class="crumb-sep">/</span><a href="#/${info.space}/${subject.id}">${esc(subject.name)}</a>` : ''}
         </nav>
         <span class="grow"></span>
         <span class="save-state">${current.persisted ? '' : 'Borrador'}</span>
@@ -129,9 +130,10 @@ function render(view) {
 
         <div class="props">
           ${e.type === 'private' ? '' : prop('layers', 'Tipo', `<select class="prop-select" data-type>${PUBLIC_TYPES.map(([t, i]) => `<option value="${t}" ${t === e.type ? 'selected' : ''}>${i.label}</option>`).join('')}</select>`)}
-          ${isDiary(e.type) ? prop('calendar', 'Fecha', `<label class="prop-date"><span data-date-label>${esc(fmtLong(e.date))}</span><input type="date" value="${e.date}" data-date aria-label="Fecha" /></label>`) : ''}
+          ${isDiary(e.type) || e.type === 'meeting' ? prop('calendar', 'Fecha', `<label class="prop-date"><span data-date-label>${esc(fmtLong(e.date))}</span><input type="date" value="${e.date}" data-date aria-label="Fecha" /></label>`) : ''}
           ${isDiary(e.type) ? prop('smile', 'Ánimo', `<div class="moods" role="radiogroup" aria-label="Estado de ánimo">${MOODS.map((m) => `<button role="radio" aria-checked="${e.mood === m.value}" aria-label="${m.label}" title="${m.label}" class="mood-opt ${e.mood === m.value ? 'on' : ''}" data-mood="${m.value}">${moodIcon(m.value)}</button>`).join('')}<span class="mood-name">${e.mood ? MOODS[e.mood - 1].label : ''}</span></div>`) : ''}
-          ${e.type === 'note' ? prop('study', 'Materia', `<select class="prop-select" data-subject><option value="">Sin materia</option>${store.getState().notebooks.map((n) => `<option value="${n.id}" ${n.id === e.category ? 'selected' : ''}>${esc(n.name)}</option>`).join('')}<option value="__new">+ Nueva materia…</option></select>`) : ''}
+          ${e.type === 'note' ? prop('study', 'Materia', `<select class="prop-select" data-subject><option value="">Sin materia</option>${store.subjects().map((n) => `<option value="${n.id}" ${n.id === e.category ? 'selected' : ''}>${esc(n.name)}</option>`).join('')}<option value="__new">+ Nueva materia…</option></select>`) : ''}
+          ${e.type === 'meeting' ? prop('users', 'Grupo', `<select class="prop-select" data-subject data-kind="meeting"><option value="">Sin grupo</option>${store.meetingGroups().map((n) => `<option value="${n.id}" ${n.id === e.category ? 'selected' : ''}>${esc(n.name)}</option>`).join('')}<option value="__new">+ Nuevo grupo…</option></select>`) : ''}
           ${e.type === 'clip' ? prop('user', 'Autor', `<input class="prop-input" data-src="author" value="${esc(e.source.author)}" placeholder="Vacío" />`) : ''}
           ${e.type === 'clip' ? prop('book', 'Obra', `<input class="prop-input" data-src="work" value="${esc(e.source.work)}" placeholder="Libro, artículo, vídeo…" />`) : ''}
           ${e.type === 'clip' ? prop('globe', 'Fuente', `<input class="prop-input" data-src="url" value="${esc(e.source.url)}" placeholder="https://" inputmode="url" />`) : ''}
@@ -140,7 +142,8 @@ function render(view) {
           ${prop('tag', 'Etiquetas', `<div class="chips-input" data-tags><input placeholder="Añadir…" list="tagSuggestions" aria-label="Añadir etiqueta" /><datalist id="tagSuggestions">${allTags().map((t) => `<option value="${esc(t)}">`).join('')}</datalist></div>`)}
         </div>
 
-        ${e.type === 'list' ? `<ul class="list-editor" data-items></ul><button class="add-item" data-add-item>${icon('plus')}Añadir elemento</button>` : ''}
+        ${e.type === 'meeting' ? `<h3 class="items-head">${icon('check-square')}Compromisos y seguimiento</h3>` : ''}
+        ${e.type === 'list' || e.type === 'meeting' ? `<ul class="list-editor" data-items></ul><button class="add-item" data-add-item>${icon('plus')}${e.type === 'meeting' ? 'Añadir compromiso' : 'Añadir elemento'}</button>` : ''}
 
         <div class="toolbar" role="toolbar" aria-label="Formato">
           <button data-cmd="bold" title="Negrita (Ctrl+B)">${icon('bold')}</button>
@@ -199,7 +202,7 @@ function renderItems() {
     .map((i) => `
       <li class="${i.done ? 'done' : ''}" data-item="${i.id}">
         <button class="check" data-toggle role="checkbox" aria-checked="${i.done}" aria-label="Completado">${icon(i.done ? 'check-square' : 'square')}</button>
-        <input class="item-input" value="${esc(i.text)}" placeholder="Elemento" aria-label="Elemento de la lista" />
+        <input class="item-input" value="${esc(i.text)}" placeholder="${current.entry.type === 'meeting' ? 'Compromiso o tarea (quién y qué)' : 'Elemento'}" aria-label="Elemento de la lista" />
         <button class="icon-btn icon-btn-xs item-del" data-del aria-label="Quitar">${icon('x')}</button>
       </li>`)
     .join('');
@@ -365,9 +368,14 @@ function bind() {
   root.querySelector('[data-subject]')?.addEventListener('change', async (ev) => {
     const select = ev.target;
     if (select.value === '__new') {
-      const name = await promptDialog({ title: 'Nueva materia', label: 'Nombre', placeholder: 'Ej.: Historia, Física, Inglés', confirmText: 'Crear' });
+      const meeting = select.dataset.kind === 'meeting';
+      const name = await promptDialog(
+        meeting
+          ? { title: 'Nuevo grupo de reuniones', label: 'Nombre', placeholder: 'Ej.: Presidencia de estaca, Consejo de barrio', confirmText: 'Crear' }
+          : { title: 'Nueva materia', label: 'Nombre', placeholder: 'Ej.: Historia, Física, Inglés', confirmText: 'Crear' },
+      );
       if (name) {
-        const nb = store.saveNotebook({ name });
+        const nb = store.saveNotebook({ name, kind: meeting ? 'meeting' : 'subject' });
         e().category = nb.id;
         select.insertBefore(new Option(name, nb.id), select.lastElementChild);
       }
@@ -512,8 +520,13 @@ function bind() {
   });
 
   // Adjuntos
-  root.querySelector('[data-act="add-photo"]').addEventListener('click', () => root.querySelector('[data-photo-input]').click());
-  root.querySelector('[data-act="add-file"]').addEventListener('click', () => root.querySelector('[data-file-input]').click());
+  // Marca que se abre la cámara o el selector de archivos, para no bloquear la app mientras tanto
+  const pick = (sel) => {
+    document.body.dataset.picking = String(Date.now());
+    root.querySelector(sel).click();
+  };
+  root.querySelector('[data-act="add-photo"]').addEventListener('click', () => pick('[data-photo-input]'));
+  root.querySelector('[data-act="add-file"]').addEventListener('click', () => pick('[data-file-input]'));
   root.querySelector('[data-photo-input]').addEventListener('change', (ev) => addFiles(ev.target, true));
   root.querySelector('[data-file-input]').addEventListener('change', (ev) => addFiles(ev.target, false));
   root.querySelector('.note-body').addEventListener('click', (ev) => {
@@ -734,5 +747,6 @@ export function printEntry(entry) {
     window.removeEventListener('afterprint', done);
   };
   window.addEventListener('afterprint', done);
+  document.body.dataset.picking = String(Date.now()); // la vista de impresión también oculta la página
   setTimeout(() => window.print(), 50);
 }

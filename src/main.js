@@ -1,7 +1,7 @@
 // Arranque, navegación por rutas (#/…) y barra lateral.
 
 import * as store from './store.js';
-import { showLock, isUnlocked, lockSession, markActive, getAutolock } from './lock.js';
+import { showLock, isUnlocked, lockSession, markActive, getAutolock, getHideLock } from './lock.js';
 import { createDraft, renderNote, leaveNote, isEditing } from './editor.js';
 import { VIEWS, setLayout } from './views.js';
 import { TYPE_INFO, SPACES, PUBLIC_TYPES, normalizeUrl } from './types.js';
@@ -9,6 +9,7 @@ import { openSettings, newSubject, editSubjectMenu, applyTheme, getThemePref, se
 import { toast, bindTooltips, openMenu } from './ui.js';
 import { openGospelSearch, updateGospelHint } from './gospel.js';
 import { submitPrivate, migrateJournal } from './private.js';
+import { newMeetingGroup, meetingGroupMenu } from './meetings.js';
 import { hydrateIcons, icon, esc, dateKey, debounce } from './util.js';
 
 const $ = (id) => document.getElementById(id);
@@ -96,7 +97,8 @@ function onData() {
 }
 
 function renderSidebar() {
-  const { entries, notebooks, status } = store.getState();
+  const { entries, status } = store.getState();
+  const notebooks = store.subjects();
   const count = (type) => entries.filter((e) => e.type === type).length;
   const activeSpace =
     route.name === 'n' ? TYPE_INFO[store.getEntry(route.parts[1])?.type]?.space : route.name;
@@ -253,10 +255,13 @@ function bindEvents() {
       return render();
     }
     if (d.subjectMenu) return editSubjectMenu(t, d.subjectMenu, () => go('#/study'));
+    if (d.groupMenu) return meetingGroupMenu(t, d.groupMenu, () => go('#/meetings'));
 
     switch (d.action) {
       case 'new':
         return openNewMenu(t);
+      case 'new-meeting-group':
+        return newMeetingGroup().then((nb) => nb && go(`#/meetings/${nb.id}`));
       case 'new-subject':
         return newSubject().then((nb) => nb && go(`#/study/${nb.id}`));
       case 'open-sidebar':
@@ -389,10 +394,25 @@ function watchActivity() {
   const check = () => {
     if (!$('app').hidden && getAutolock() && !isUnlocked()) lockNow();
   };
+  // Al salir de la app (bloquear el teléfono, cambiar de app o de pestaña) se bloquea según el ajuste.
+  // Se exceptúan la cámara y el selector de archivos, que también ocultan la página en el móvil.
+  let hiddenAt = 0;
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') check();
-    else if (isEditing()) leaveNoteSoftly();
+    const appOpen = !$('app').hidden;
+    const picking = Date.now() - Number(document.body.dataset.picking || 0) < 10 * 60000;
+    if (document.visibilityState === 'hidden') {
+      if (isEditing()) leaveNoteSoftly();
+      hiddenAt = Date.now();
+      if (appOpen && !picking && getHideLock() === 0) lockNow();
+      return;
+    }
+    delete document.body.dataset.picking;
+    const wait = getHideLock();
+    if (appOpen && !picking && wait > 0 && hiddenAt && Date.now() - hiddenAt >= wait * 60000) return lockNow();
+    check();
   });
+  // En el ordenador el selector de archivos no oculta la página: la marca se quita al volver el foco
+  window.addEventListener('focus', () => setTimeout(() => delete document.body.dataset.picking, 1000));
   setInterval(check, 30000);
 }
 

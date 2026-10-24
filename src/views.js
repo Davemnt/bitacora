@@ -8,6 +8,7 @@ import {
 } from './util.js';
 import { renderGospel, gospelLinks } from './gospel.js';
 import { renderPrivate } from './private.js';
+import { renderMeetings, openItems, followUp } from './meetings.js';
 
 const PAGE_SIZE = 60;
 
@@ -52,12 +53,13 @@ function headingOf(e) {
   if (e.title) return e.title;
   if (e.type === 'link') return domainOf(e.url) || 'Enlace sin título';
   if (e.type === 'journal' || e.type === 'private') return fmtLong(e.date);
+  if (e.type === 'meeting' && !e.content.trim()) return store.getNotebook(e.category)?.name || 'Reunión';
   const first = (e.content || '').split('\n').find((l) => l.trim()) || '';
   return first.length > 90 ? first.slice(0, 90).trimEnd() + '…' : first || 'Sin título';
 }
 
 function subjectChip(e) {
-  const s = e.type === 'note' && store.getNotebook(e.category);
+  const s = (e.type === 'note' || e.type === 'meeting') && store.getNotebook(e.category);
   return s ? `<span class="chip-sm"><i class="dot" style="background:${s.color}"></i>${esc(s.name)}</span>` : '';
 }
 
@@ -94,8 +96,10 @@ function pageHead({ title, iconName, type, blurb, actions = '' }) {
 /** Fila compacta, para listados mixtos y espacios tipo documento. */
 export function row(e, query = '') {
   const diary = e.type === 'journal' || e.type === 'private';
+  const dated = diary || e.type === 'meeting';
+  const pending = e.type === 'meeting' ? e.items.filter((i) => !i.done && i.text.trim()).length : 0;
   const lead =
-    diary
+    dated
       ? `<span class="row-date"><b>${parseKey(e.date).getDate()}</b><small>${esc(fmtWeekdayShort(e.date))}</small></span>`
       : typeIcon(e.type);
   let sub = '';
@@ -126,7 +130,8 @@ export function row(e, query = '') {
         ${diary && e.mood ? `<span class="mood-sm" title="${moodLabel(e.mood)}">${moodIcon(e.mood)}</span>` : ''}
         ${subjectChip(e)}
         ${tagsInline(e, 2)}
-        <span class="row-when">${diary ? '' : fmtWhen(e.updatedAt)}</span>
+        ${pending ? `<span class="chip-sm chip-pending">${pending} ${pending === 1 ? 'pendiente' : 'pendientes'}</span>` : ''}
+        <span class="row-when">${dated ? '' : fmtWhen(e.updatedAt)}</span>
       </div>
       ${thumb ? `<img class="row-thumb" src="${thumb.data}" alt="" loading="lazy" />` : ''}
     </article>`;
@@ -392,6 +397,7 @@ export function renderHome(view, route, ctx) {
   const pinned = entries.filter((e) => e.pinned);
   const recent = entries.slice(0, ctx.limit > 60 ? ctx.limit : 15);
   const toRead = entries.filter((e) => e.type === 'link' && !e.read).slice(0, 5);
+  const followPending = openItems(entries.filter((e) => e.type === 'meeting'));
   const openLists = entries.filter((e) => e.type === 'list' && !e.pinned && e.items.some((i) => !i.done)).slice(0, 3);
   const streak = computeStreak(journal);
   const thisMonth = entries.filter((e) => e.createdAt.slice(0, 7) === today.slice(0, 7)).length;
@@ -442,6 +448,7 @@ export function renderHome(view, route, ctx) {
             '<a class="link-btn" href="#/private">Ver diario</a>',
           )}
           ${widget('Calendario', 'calendar', miniCal(journal, firstOfMonthDate(new Date())))}
+          ${followPending.length ? widget('Seguimiento', 'check-square', followUp(followPending.slice(0, 6)), `<a class="link-btn" href="#/meetings">${followPending.length > 6 ? `Ver los ${followPending.length}` : 'Reuniones'}</a>`) : ''}
           ${pinned.length ? widget('Fijado', 'pin', `<div class="rows rows-compact">${pinned.map((e) => row(e)).join('')}</div>`) : ''}
           ${openLists.length ? widget('Listas en curso', 'checklist', `<div class="widget-cards">${openLists.map((e) => card(e)).join('')}</div>`, '<a class="link-btn" href="#/lists">Ver todas</a>') : ''}
           ${toRead.length ? widget('Para leer', 'link', `<div class="rows rows-compact">${toRead.map((e) => row(e)).join('')}</div>`, '<a class="link-btn" href="#/links">Ver todos</a>') : ''}
@@ -532,7 +539,8 @@ function calendar(list, ctx) {
 // ---------- Estudio ----------
 
 export function renderStudy(view, route, ctx) {
-  const { entries, notebooks } = store.getState();
+  const { entries } = store.getState();
+  const notebooks = store.subjects();
   const notes = entries.filter((e) => e.type === 'note');
   const subjectId = route.parts[1] || '';
   const subject = subjectId && store.getNotebook(subjectId);
@@ -682,5 +690,6 @@ export const VIEWS = {
   tag: renderTag,
   search: renderSearch,
   gospel: renderGospel,
+  meetings: renderMeetings,
   private: renderPrivate,
 };

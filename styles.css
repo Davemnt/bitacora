@@ -1,5 +1,5 @@
 /* ===================================================================
-   Mi Bitácora — paleta del atardecer en el Templo de Salt Lake
+   Bitácora — paleta del atardecer en el Templo de Salt Lake
    =================================================================== */
 
 :root {
@@ -36,6 +36,7 @@
   --t-link: #cc3f74;
   --t-gospel: #b0681c;
   --t-private: #7f47c6;
+  --t-meeting: #2f6fb3;
 
   --mood-1: #d1453b;
   --mood-2: #e08a3c;
@@ -85,6 +86,7 @@
   --t-link: #f27aa6;
   --t-gospel: #f0b25e;
   --t-private: #c9a2ff;
+  --t-meeting: #7fb4f0;
 
   --mood-1: #f07b72;
   --mood-2: #f0a35c;
@@ -102,6 +104,8 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 html, body { height: 100%; }
+/* Sin el recuadro azul que el navegador del móvil pinta al tocar: los botones ya tienen su propio efecto */
+html { -webkit-tap-highlight-color: transparent; }
 body {
   margin: 0;
   background: var(--bg);
@@ -131,7 +135,7 @@ kbd { font: 500 11px var(--font); color: var(--muted); border: 1px solid var(--b
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 3px; flex: none; }
 
 .t-journal { --t: var(--t-journal); } .t-note { --t: var(--t-note); } .t-idea { --t: var(--t-idea); }
-.t-clip { --t: var(--t-clip); } .t-list { --t: var(--t-list); } .t-link { --t: var(--t-link); } .t-fav { --t: var(--fav); } .t-gospel { --t: var(--t-gospel); } .t-private { --t: var(--t-private); }
+.t-clip { --t: var(--t-clip); } .t-list { --t: var(--t-list); } .t-link { --t: var(--t-link); } .t-fav { --t: var(--fav); } .t-gospel { --t: var(--t-gospel); } .t-private { --t: var(--t-private); } .t-meeting { --t: var(--t-meeting); }
 .type-ic { display: inline-grid; place-items: center; color: var(--t, var(--muted)); flex: none; }
 .type-ic .ic { width: 16px; height: 16px; }
 
@@ -282,11 +286,11 @@ kbd { font: 500 11px var(--font); color: var(--muted); border: 1px solid var(--b
   background: var(--lk-key); border: 1px solid var(--lk-key-line); box-shadow: var(--lk-key-shadow);
   transition: background .15s, color .15s, transform .1s;
 }
-.key:hover { background: var(--lk-key-hover); }
+@media (hover: hover) { .key:hover { background: var(--lk-key-hover); } }
 .key:active { transform: scale(.92); background: var(--lk-accent); color: #fff; border-color: transparent; }
 .key:focus-visible { outline-color: var(--lk-accent-solid); border-radius: 50%; }
 .key-fn { background: transparent; border-color: transparent; box-shadow: none; color: var(--lk-muted); display: grid; place-items: center; }
-.key-fn:hover { background: var(--lk-key); color: var(--lk-text); }
+@media (hover: hover) { .key-fn:hover { background: var(--lk-key); color: var(--lk-text); } }
 .key-fn .ic { width: 22px; height: 22px; }
 
 /* Pantallas medianas: la foto cede espacio */
@@ -1119,3 +1123,20 @@ li.done > .check { color: var(--t-list); }
 .private-migrate > .ic { width: 18px; height: 18px; color: var(--t-private); flex: none; }
 .private-migrate > span { flex: 1; min-width: 200px; }
 .private-migrate b { color: var(--text); }
+
+/* ---------- Reuniones ---------- */
+
+.items-head { display: flex; align-items: center; gap: 7px; margin: 18px 0 2px; font-size: 13px; font-weight: 600; color: var(--text-2); }
+.items-head .ic { width: 16px; height: 16px; color: var(--t-meeting); }
+.chip-pending { background: color-mix(in srgb, var(--t-meeting) 12%, transparent); color: var(--t-meeting); font-weight: 600; }
+.follow { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.follow-item { display: flex; align-items: flex-start; gap: 8px; padding: 6px 4px; margin: 0 -4px; border-radius: var(--radius-sm); }
+.follow-item:hover { background: var(--hover); }
+.follow-item .check { margin-top: 1px; color: var(--muted); }
+.follow-item .check:hover { color: var(--t-meeting); }
+.follow-item .check .ic { width: 18px; height: 18px; }
+.follow-body { min-width: 0; display: flex; flex-direction: column; }
+.follow-text { font-size: 14px; color: var(--text); line-height: 1.4; }
+.follow-meta { font-size: 12px; color: var(--muted); }
+.follow-meta:hover { color: var(--accent); }
+.follow-widget { margin-bottom: 16px; }

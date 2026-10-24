@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-<title>Mi Bitácora</title>
+<title>Bitácora</title>
 <meta name="description" content="Diario, estudio, ideas y recortes" />
 <meta name="theme-color" content="#fdfcff" media="(prefers-color-scheme: light)" />
 <meta name="theme-color" content="#2b2848" media="(prefers-color-scheme: dark)" />
@@ -16,7 +16,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="./styles.css?v=17" />
+<link rel="stylesheet" href="./styles.css?v=19" />
 <script>
   // Aplica el tema antes de pintar para evitar parpadeo
   (function () {
@@ -24,7 +24,7 @@
       var t = localStorage.getItem('bitacora_theme') || 'system';
       if (t === 'system') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
       document.documentElement.dataset.theme = t;
-      if (localStorage.getItem('bitacora_unlocked') === '1' || localStorage.getItem('notesAppDefinitiva_isLoggedIn') === 'true') {
+      if (sessionStorage.getItem('bitacora_unlocked') === '1') {
         document.documentElement.dataset.boot = 'app';
       }
     } catch (e) {}
@@ -48,7 +48,7 @@
           <svg viewBox="0 0 512 512"><path d="M176 112h160a24 24 0 0 1 24 24v264l-104-64-104 64V136a24 24 0 0 1 24-24z" fill="currentColor"/></svg>
         </div>
         <p class="lock-date" id="lockDate"></p>
-        <h1 class="lock-title">Mi Bitácora</h1>
+        <h1 class="lock-title">Bitácora</h1>
         <p class="lock-sub" id="lockSub">Introduce tu PIN</p>
         <div class="pin-dots" id="pinDots" aria-hidden="true"></div>
         <p class="lock-error" id="lockError" role="alert"></p>
@@ -63,7 +63,7 @@
       <div class="sidebar-head">
         <div class="brand">
           <span class="brand-mark" aria-hidden="true"></span>
-          <span class="brand-name">Mi Bitácora</span>
+          <span class="brand-name">Bitácora</span>
         </div>
         <button class="icon-btn only-mobile" data-action="close-sidebar" aria-label="Cerrar menú" data-icon="x"></button>
       </div>
@@ -121,6 +121,6 @@
   <div id="toastRoot" class="toasts" aria-live="polite"></div>
   <div id="tooltip" class="tooltip" hidden></div>
 
-  <script type="module" src="./src/main.js?v=7"></script>
+  <script type="module" src="./src/main.js?v=8"></script>
 </body>
 </html>

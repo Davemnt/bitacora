@@ -7,7 +7,8 @@ const LOCAL_PIN_KEY = 'bitacora_pin';
 const LEGACY_PIN_KEY = 'notesAppDefinitiva_pin';
 const UNLOCK_KEY = 'bitacora_unlocked';
 const LAST_ACTIVE_KEY = 'bitacora_lastActive';
-const AUTOLOCK_KEY = 'bitacora_autolock'; // minutos; 0 = nunca
+const AUTOLOCK_KEY = 'bitacora_autolock'; // minutos sin actividad; 0 = nunca
+const HIDE_LOCK_KEY = 'bitacora_hideLock'; // al salir de la app: 0 = al instante, n = tras n minutos, -1 = nunca
 
 const MIN_LEN = 4;
 const MAX_LEN = 8;
@@ -65,19 +66,26 @@ export async function verifyPin(pin) {
 // ---------- Sesión ----------
 
 export function getAutolock() {
-  return Number(localStorage.getItem(AUTOLOCK_KEY) || 0);
+  const v = localStorage.getItem(AUTOLOCK_KEY);
+  return v === null ? 10 : Number(v);
 }
 export function setAutolock(min) {
   localStorage.setItem(AUTOLOCK_KEY, String(min));
 }
 
+export function getHideLock() {
+  const v = localStorage.getItem(HIDE_LOCK_KEY);
+  return v === null ? 0 : Number(v);
+}
+export function setHideLock(min) {
+  localStorage.setItem(HIDE_LOCK_KEY, String(min));
+}
+
+// La sesión vive en sessionStorage: se pierde al cerrar la pestaña o el navegador.
 export function isUnlocked() {
-  // Sesión abierta con la versión anterior de la app
-  if (localStorage.getItem('notesAppDefinitiva_isLoggedIn') === 'true') {
-    localStorage.setItem(UNLOCK_KEY, '1');
-    localStorage.removeItem('notesAppDefinitiva_isLoggedIn');
-  }
-  if (localStorage.getItem(UNLOCK_KEY) !== '1') return false;
+  localStorage.removeItem('notesAppDefinitiva_isLoggedIn'); // sesiones de la versión anterior
+  localStorage.removeItem(UNLOCK_KEY); // sesiones guardadas antes de este cambio
+  if (sessionStorage.getItem(UNLOCK_KEY) !== '1') return false;
   const mins = getAutolock();
   const last = Number(localStorage.getItem(LAST_ACTIVE_KEY) || 0);
   return !(mins && last && Date.now() - last > mins * 60000);
@@ -88,6 +96,7 @@ export function markActive() {
 }
 
 export function lockSession() {
+  sessionStorage.removeItem(UNLOCK_KEY);
   localStorage.removeItem(UNLOCK_KEY);
   localStorage.removeItem('notesAppDefinitiva_isLoggedIn');
 }
@@ -140,7 +149,7 @@ export function showLock() {
     };
 
     const unlock = async () => {
-      localStorage.setItem(UNLOCK_KEY, '1');
+      sessionStorage.setItem(UNLOCK_KEY, '1');
       markActive();
       cleanup();
       lock.classList.add('leaving');
