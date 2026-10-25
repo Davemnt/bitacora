@@ -834,13 +834,17 @@ li.done > .check { color: var(--t-list); }
     background: color-mix(in srgb, var(--bg) 90%, transparent); backdrop-filter: blur(12px);
     border-top: 1px solid var(--border);
   }
-  .tabbar a { display: flex; flex-direction: column; align-items: center; gap: 1px; font-size: 10.5px; font-weight: 500; color: var(--muted); padding: 5px 0; }
-  .tabbar .ic { width: 22px; height: 22px; }
-  .tabbar a.active { color: var(--text); }
+  .tabbar .tab { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 11px; font-weight: 500; color: var(--muted); padding: 6px 0; }
+  .tabbar .ic { width: 23px; height: 23px; }
+  .tabbar .tab.active { color: var(--accent); }
+  .tabbar .tab.active .ic { stroke-width: 2.2; }
   .tab-new { justify-self: center; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 14px; background: var(--accent-grad); color: #fff; box-shadow: 0 6px 18px color-mix(in srgb, #c8417f 35%, transparent); }
   .tab-new .ic { width: 22px; height: 22px; }
 
   .toasts { bottom: calc(80px + env(safe-area-inset-bottom)); }
+  .search-box { height: 50px; padding: 0 14px; margin-bottom: 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
+  .search-box input { font-size: 17px; }
+  .search-box .ic { width: 20px; height: 20px; }
   .modal-wrap { align-items: end; padding: 0; }
   .modal { max-width: none !important; border-radius: 14px 14px 0 0; padding-bottom: env(safe-area-inset-bottom); }
 }
@@ -1080,9 +1084,21 @@ li.done > .check { color: var(--t-list); }
 .gospel-tip .ic { width: 18px; height: 18px; color: var(--t-gospel); flex: none; margin-top: 1px; }
 .gospel-tip b { color: var(--text); font-weight: 600; }
 @media (max-width: 860px) {
-  .gospel-hero { padding: 28px 18px 16px; border-radius: 16px; }
-  .gospel-title { font-size: 32px; margin-bottom: 18px; }
-  .gospel-grid { grid-template-columns: 1fr; }
+  .gospel-hero { padding: 20px 16px 12px; border-radius: 16px; margin-bottom: 14px; }
+  .gospel-eyebrow { font-size: 10px; letter-spacing: .1em; }
+  .gospel-title { font-size: 30px; margin: 4px 0 14px; }
+  .gospel-search { height: 48px; }
+  .gospel-hint { font-size: 12.5px; }
+  /* Mosaicos de dos columnas: todo a la vista y fácil de tocar */
+  .gospel-grid { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .gospel-card { flex-direction: column; align-items: flex-start; gap: 10px; padding: 14px; min-height: 104px; }
+  .gospel-card-text small, .gospel-card-go { display: none; }
+  .gospel-card-text b { font-size: 14.5px; line-height: 1.25; }
+  .gospel-sec { margin-top: 20px; }
+  .gospel-vols { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 0 16px 2px; }
+  .gospel-vols::-webkit-scrollbar { display: none; }
+  .gospel-vols .filter-pill { flex: none; height: 38px; }
+  .gospel-tip { margin-top: 20px; }
 }
 
 /* ---------- Privado ---------- */
@@ -1140,3 +1156,52 @@ li.done > .check { color: var(--t-list); }
 .follow-meta { font-size: 12px; color: var(--muted); }
 .follow-meta:hover { color: var(--accent); }
 .follow-widget { margin-bottom: 16px; }
+
+/* ---------- Hojas del móvil (Más, Crear) ---------- */
+
+.modal-sheet { max-width: 520px; }
+.sheet-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.sheet-tile {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  min-height: 88px; padding: 12px 6px; border-radius: var(--radius-lg); border: 1px solid var(--border);
+  background: var(--surface); text-align: center; color: var(--text); transition: background .12s, transform .1s;
+}
+.sheet-tile:active { transform: scale(.97); background: var(--hover); }
+.sheet-tile-ic {
+  display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px;
+  background: color-mix(in srgb, var(--t, var(--accent)) 13%, transparent); color: var(--t, var(--accent));
+}
+.sheet-tile-ic .ic { width: 21px; height: 21px; }
+.sheet-tile-label { font-size: 13px; font-weight: 600; line-height: 1.2; }
+.sheet-tile-count { position: absolute; top: 8px; right: 10px; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.sheet-h { margin: 18px 0 8px; font-size: 11.5px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.sheet-chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 -20px; padding: 0 20px 2px; }
+.sheet-chips::-webkit-scrollbar { display: none; }
+.sheet-chip {
+  flex: none; display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 14px; border-radius: 99px;
+  border: 1px solid var(--border); background: var(--surface); font-size: 14px; font-weight: 500; color: var(--text-2);
+}
+.sheet-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--border); }
+.sheet-action { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; border-radius: var(--radius); color: var(--text-2); font-size: 12.5px; font-weight: 500; }
+.sheet-action:active { background: var(--hover); }
+.sheet-action .ic { width: 22px; height: 22px; }
+@media (max-width: 860px) {
+  .modal-sheet { max-height: 85dvh; display: flex; flex-direction: column; }
+  .modal-sheet::before { content: ''; display: block; width: 38px; height: 4px; margin: 8px auto 0; border-radius: 99px; background: var(--border-strong); }
+  .modal-sheet .modal-head { padding-top: 6px; }
+}
+
+/* ---------- Buscar ---------- */
+
+.search-ref {
+  display: flex; align-items: center; gap: 12px; margin-bottom: 16px; padding: 12px 14px; border-radius: var(--radius-lg);
+  border: 1px solid color-mix(in srgb, var(--t-gospel) 35%, var(--border)); background: color-mix(in srgb, var(--t-gospel) 7%, transparent);
+}
+.search-ref-ic { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 10px; background: color-mix(in srgb, var(--t-gospel) 15%, transparent); color: var(--t-gospel); flex: none; }
+.search-ref-ic .ic { width: 19px; height: 19px; }
+.search-ref > span:nth-child(2) { flex: 1; display: flex; flex-direction: column; }
+.search-ref b { font-weight: 600; color: var(--text); }
+.search-ref small { font-size: 12.5px; color: var(--muted); }
+.search-ref > .ic { width: 17px; height: 17px; color: var(--muted); }
+.search-hint b { color: var(--text-2); }
+.search-sub { margin: 22px 0 10px; font-size: 11.5px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }

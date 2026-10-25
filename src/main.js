@@ -10,6 +10,7 @@ import { toast, bindTooltips, openMenu } from './ui.js';
 import { openGospelSearch, updateGospelHint } from './gospel.js';
 import { submitPrivate, migrateJournal } from './private.js';
 import { newMeetingGroup, meetingGroupMenu } from './meetings.js';
+import { openMoreSheet, openCreateSheet, isNarrow } from './mobile.js';
 import { hydrateIcons, icon, esc, dateKey, debounce } from './util.js';
 
 const $ = (id) => document.getElementById(id);
@@ -63,6 +64,8 @@ function goBack() {
 function render(resetScroll = false) {
   const view = $('view');
   const scroll = view.scrollTop;
+  // Si se estaba escribiendo en el buscador, se conserva el foco y el cursor al repintar
+  const searchCaret = document.activeElement?.id === 'searchInput' ? document.activeElement.selectionStart : null;
 
   if (route.name === 'n') {
     const id = route.parts[1];
@@ -82,6 +85,13 @@ function render(resetScroll = false) {
   }
 
   view.scrollTop = resetScroll ? 0 : scroll;
+  const search = $('searchInput');
+  if (search && searchCaret !== null) {
+    search.focus({ preventScroll: true });
+    search.setSelectionRange(searchCaret, searchCaret);
+  } else if (search && resetScroll && !route.params.get('q')) {
+    search.focus({ preventScroll: true });
+  }
   renderSidebar();
 }
 
@@ -135,7 +145,9 @@ function renderSidebar() {
     .map(([t]) => `<a class="tag-pill ${activeTag === t ? 'active' : ''}" href="#/tag/${encodeURIComponent(t)}">#${esc(t)}</a>`)
     .join('');
 
-  document.querySelectorAll('.tabbar [data-space]').forEach((a) => a.classList.toggle('active', a.dataset.space === activeSpace));
+  // «Más» se marca cuando estás en un espacio que no tiene pestaña propia
+  const tabSpace = ['home', 'search', 'gospel'].includes(activeSpace) ? activeSpace : 'more';
+  document.querySelectorAll('.tabbar [data-space]').forEach((a) => a.classList.toggle('active', a.dataset.space === tabSpace));
 
   const titles = { favorites: 'Favoritos', tag: 'Etiqueta', search: 'Buscar', gospel: 'Evangelio' };
   $('mobileTitle').textContent = route.name === 'n' ? '' : SPACES[route.name]?.label || titles[route.name] || '';
@@ -166,6 +178,7 @@ function newOf(type, fields = {}) {
 }
 
 function openNewMenu(anchor) {
+  if (isNarrow()) return openCreateSheet((t) => newOf(t));
   openMenu(
     anchor,
     PUBLIC_TYPES.map(([t, info]) => ({ label: info.newLabel, icon: info.icon, onSelect: () => newOf(t) })),
@@ -264,6 +277,12 @@ function bindEvents() {
         return newMeetingGroup().then((nb) => nb && go(`#/meetings/${nb.id}`));
       case 'new-subject':
         return newSubject().then((nb) => nb && go(`#/study/${nb.id}`));
+      case 'more':
+        return openMoreSheet((action) => {
+          if (action === 'settings') openSettings();
+          else if (action === 'lock') lockNow();
+          else if (action === 'toggle-theme') setThemePref(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+        });
       case 'open-sidebar':
         return document.body.classList.add('sidebar-open');
       case 'close-sidebar':

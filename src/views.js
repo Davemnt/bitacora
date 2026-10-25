@@ -9,6 +9,7 @@ import {
 import { renderGospel, gospelLinks } from './gospel.js';
 import { renderPrivate } from './private.js';
 import { renderMeetings, openItems, followUp } from './meetings.js';
+import { parseReference } from './gospel.js';
 
 const PAGE_SIZE = 60;
 
@@ -666,6 +667,17 @@ export function renderSearch(view, route, ctx) {
   const list = type ? hits.filter((e) => e.type === type) : hits;
   const counts = Object.keys(TYPE_INFO).map((t) => [t, hits.filter((e) => e.type === t).length]).filter(([, n]) => n);
   const qs = (t) => `#/search?q=${encodeURIComponent(q)}${t ? '&tipo=' + t : ''}`;
+  // Una referencia de escrituras se ofrece para abrirla en la Biblioteca del Evangelio
+  const ref = q && parseReference(q);
+  const refCard = ref
+    ? `<a class="search-ref" href="${ref.url}" target="_blank" rel="noopener noreferrer"><span class="search-ref-ic">${icon('scroll')}</span><span><b>${esc(ref.label)}</b><small>Abrir en la Biblioteca del Evangelio</small></span>${icon('external')}</a>`
+    : '';
+  const tagCounts = new Map();
+  entries.forEach((e) => e.tags.forEach((t) => tagCounts.set(t, (tagCounts.get(t) || 0) + 1)));
+  const tags = [...tagCounts].sort((a, b) => b[1] - a[1]).slice(0, 16);
+  const idle = `
+    <p class="muted search-hint">Busca en títulos, texto, etiquetas, autores y enlaces. No importan las tildes. Escribe una referencia como <b>Alma 32:21</b> para abrirla en la Biblioteca del Evangelio.</p>
+    ${tags.length ? `<h3 class="search-sub">Etiquetas</h3><div class="tag-cloud">${tags.map(([t, n]) => `<a class="tag-pill" href="#/tag/${encodeURIComponent(t)}">#${esc(t)} <span class="muted">${n}</span></a>`).join('')}</div>` : ''}`;
 
   view.innerHTML = `
     <div class="page">
@@ -673,8 +685,9 @@ export function renderSearch(view, route, ctx) {
         ${icon('search')}
         <input id="searchInput" type="search" value="${esc(q)}" placeholder="Buscar en todo…" autocomplete="off" aria-label="Buscar" />
       </div>
+      ${refCard}
       ${q && list.length ? `<div class="filter-row">${counts.length > 1 ? `<a href="${qs('')}" class="filter-pill ${!type ? 'on' : ''}">Todo<span>${hits.length}</span></a>${counts.map(([t, n]) => `<a href="${qs(t)}" class="filter-pill ${type === t ? 'on' : ''}">${TYPE_INFO[t].short}<span>${n}</span></a>`).join('')}` : ''}<span class="grow"></span>${layoutToggle()}</div>` : ''}
-      ${!q ? `<p class="muted search-hint">Busca en títulos, texto, etiquetas, autores y enlaces. No importan las tildes.</p>` : list.length ? rows(list, q, ctx.limit) : empty('search', 'Sin resultados', `Nada coincide con “${q}”.`)}
+      ${!q ? idle : list.length ? rows(list, q, ctx.limit) : ref ? '' : empty('search', 'Sin resultados', `Nada coincide con “${q}”.`)}
     </div>`;
 }
 
