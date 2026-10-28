@@ -1,6 +1,7 @@
 // Biblioteca del Evangelio: accesos a churchofjesuschrist.org y referencias de escrituras convertidas en enlaces.
 
 import { icon, esc } from './util.js';
+import { openModal } from './ui.js';
 
 const SITE = 'https://www.churchofjesuschrist.org';
 const LANG = 'lang=spa';
@@ -146,7 +147,8 @@ const NOT_WORD_BEFORE = '(?<![\\p{L}\\p{N}])';
 
 // En las notas solo se enlazan referencias con capítulo y versículo, para no confundir texto normal
 const SCAN_RE = new RegExp(`${NOT_WORD_BEFORE}${BOOK_SRC}${VERSE_SRC}(?![\\p{L}\\p{N}])`, 'giu');
-const END_RE = new RegExp(`${NOT_WORD_BEFORE}${BOOK_SRC}${VERSE_SRC}$`, 'iu');
+// Un enlace de escritura creado por la app empieza siempre por el nombre de un libro
+const STARTS_WITH_BOOK = new RegExp(`^\\s*${BOOK_SRC}`, 'iu');
 const QUERY_RE = new RegExp(`^\\s*${BOOK_SRC}(?:(\\d{1,3})(?:\\s*:\\s*(\\d{1,3})(?:\\s*[-–]\\s*(\\d{1,3}))?)?)?\\s*$`, 'iu');
 
 function buildRef(book, ch, v, v2) {
@@ -204,23 +206,101 @@ export function linkifyRefs(root) {
   }
 }
 
-/** Al escribir un espacio o signo tras «Juan 3:16», enlaza la referencia que queda justo antes del cursor. */
-export function autolinkAtCaret(ev) {
-  if (ev.inputType !== 'insertText' || !ev.data || !/^[\s.,;)\]]$/.test(ev.data)) return;
-  const sel = window.getSelection();
-  const node = sel.anchorNode;
-  if (!sel.isCollapsed || node?.nodeType !== Node.TEXT_NODE || node.parentElement.closest('a')) return;
-  const end = sel.anchorOffset - ev.data.length;
-  if (end <= 0) return;
-  const m = END_RE.exec(node.textContent.slice(0, end));
-  const ref = m && refFromMatch(m);
-  if (!ref) return;
+export const isLibraryUrl = (url) => url.startsWith(`${SITE}/`);
+const isRefLink = (a) => a.href.startsWith(`${SITE}/study/scriptures/`) && STARTS_WITH_BOOK.test(a.textContent);
+
+/** Bloque (párrafo, elemento de lista…) donde está el cursor. */
+function blockOf(node, root) {
+  const el = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+  const block = el?.closest('p, li, h2, h3, blockquote');
+  return block && root.contains(block) ? block : root;
+}
+
+function caretOffset(block, sel) {
   const range = document.createRange();
-  range.setStart(node, m.index);
-  range.setEnd(node, end);
-  range.surroundContents(makeLink(ref.url, ''));
-  const after = range.startContainer.childNodes[range.startOffset]?.nextSibling;
-  if (after?.nodeType === Node.TEXT_NODE) sel.collapse(after, ev.data.length);
+  range.selectNodeContents(block);
+  range.setEnd(sel.anchorNode, sel.anchorOffset);
+  return range.toString().length;
+}
+
+/** Pone el cursor en la posición `offset` del texto del bloque; al final de un enlace, mejor justo después. */
+function placeCaret(block, offset, sel) {
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  let acc = 0;
+  let target = null;
+  let pos = 0;
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const len = n.textContent.length;
+    if (offset <= acc + len) {
+      target = n;
+      pos = offset - acc;
+      if (!(pos === len && n.parentElement.closest('a'))) break;
+    }
+    acc += len;
+  }
+  if (target) sel.collapse(target, pos);
+}
+
+/**
+ * Mantiene al día los enlaces de escrituras del bloque que se está editando: al escribir «Juan 3:16» se enlaza,
+ * y al corregir un número el enlace sigue ahí y apunta al versículo nuevo. Solo deja de ser enlace si el
+ * texto ya no es una referencia. Solo toca el documento si algo cambió, para no molestar al teclado.
+ */
+export function refreshRefsAtCaret(root) {
+  const sel = window.getSelection();
+  if (!sel.rangeCount || !sel.isCollapsed || !root.contains(sel.anchorNode)) return;
+  const block = blockOf(sel.anchorNode, root);
+  const links = [...block.querySelectorAll('a[href]')].filter(isRefLink);
+  const text = block.textContent;
+  if (!links.length && !/\d\s*:\s*\d/.test(text)) return;
+  const wanted = [...text.matchAll(SCAN_RE)].map((m) => { const r = refFromMatch(m); return r && `${m[0]}|${r.url}`; }).filter(Boolean);
+  const current = links.map((a) => `${a.textContent}|${a.href}`);
+  if (wanted.join('\n') === current.join('\n')) return;
+  const offset = caretOffset(block, sel);
+  links.forEach((a) => a.replaceWith(...a.childNodes));
+  block.normalize();
+  linkifyRefs(block);
+  placeCaret(block, offset, sel);
+}
+
+// ---------- Lector dentro de la app ----------
+
+/** Al salir a propósito a la Biblioteca, la app no se bloquea al volver. */
+export const markLeaving = () => (document.body.dataset.picking = String(Date.now()));
+
+/** Muestra una página de la Biblioteca del Evangelio dentro de la app, sin salir de ella. */
+export function openReader(url, title = 'Biblioteca del Evangelio') {
+  openModal({
+    title,
+    size: 'reader',
+    render(body, close) {
+      body.innerHTML = `
+        <iframe class="reader-frame" src="${esc(url)}" title="${esc(title)}" allow="fullscreen"></iframe>
+        <div class="reader-actions">
+          <a class="btn btn-ghost btn-sm" href="${esc(url)}" target="_blank" rel="noopener noreferrer" data-external>${icon('external')}Abrir en la Biblioteca</a>
+        </div>`;
+      body.querySelector('[data-external]').addEventListener('click', () => {
+        markLeaving();
+        close();
+      });
+    },
+  });
+}
+
+/** Cualquier enlace a la Biblioteca (fuera del editor) se abre en el lector. */
+export function bindLibraryLinks() {
+  document.addEventListener(
+    'click',
+    (e) => {
+      const a = e.target.closest('a[href]');
+      if (!a || a.closest('.rte') || a.hasAttribute('data-external') || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (!isLibraryUrl(a.href)) return;
+      e.preventDefault();
+      const title = (a.querySelector('b')?.textContent || a.textContent).trim().replace(/\s+/g, ' ').slice(0, 60);
+      openReader(a.href, title || 'Biblioteca del Evangelio');
+    },
+    true,
+  );
 }
 
 // ---------- Vista ----------
@@ -241,7 +321,8 @@ export function updateGospelHint(input) {
 export function openGospelSearch(form) {
   const q = form.querySelector('input').value.trim();
   if (!q) return;
-  window.open(parseReference(q)?.url || searchUrl(q), '_blank', 'noopener');
+  const ref = parseReference(q);
+  openReader(ref?.url || searchUrl(q), ref ? ref.label : `Buscar «${q}»`);
 }
 
 export function gospelLinks() {

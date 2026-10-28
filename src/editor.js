@@ -3,7 +3,7 @@
 import * as store from './store.js';
 import { MAX_DOC_BYTES } from './store.js';
 import { TYPE_INFO, SPACES, PUBLIC_TYPES, normalizeUrl } from './types.js';
-import { autolinkAtCaret, linkifyRefs } from './gospel.js';
+import { refreshRefsAtCaret, linkifyRefs, isLibraryUrl, openReader, markLeaving } from './gospel.js';
 import { toast, openMenu, confirmDialog, promptDialog, openModal } from './ui.js';
 import {
   icon, moodIcon, MOODS, esc, fmtLong, fmtTime, fmtShort, debounce, sanitizeHtml, htmlToText, countWords,
@@ -116,8 +116,8 @@ function render(view) {
       <div class="note-bar">
         <button class="icon-btn" data-act="back" aria-label="Volver">${icon('arrow-left')}</button>
         <nav class="crumbs" aria-label="Ubicación">
-          <a href="#/${info.space}"><span class="type-ic t-${e.type}">${icon(space.icon)}</span>${space.label}</a>
-          ${subject ? `<span class="crumb-sep">/</span><a href="#/${info.space}/${subject.id}">${esc(subject.name)}</a>` : ''}
+          <a href="#/${info.space}"><span class="type-ic t-${e.type}">${icon(space.icon)}</span><span class="crumb-text">${space.label}</span></a>
+          ${subject ? `<span class="crumb-sep">/</span><a href="#/${info.space}/${subject.id}"><span class="crumb-text">${esc(subject.name)}</span></a>` : ''}
         </nav>
         <span class="grow"></span>
         <span class="save-state">${current.persisted ? '' : 'Borrador'}</span>
@@ -190,8 +190,12 @@ function allTags() {
 }
 
 function autosize(ta) {
+  // Medir con height: auto encoge la página un instante; se conserva el desplazamiento para que no salte
+  const view = ta.closest('.view');
+  const top = view?.scrollTop;
   ta.style.height = 'auto';
   ta.style.height = ta.scrollHeight + 'px';
+  if (view && view.scrollTop !== top) view.scrollTop = top;
 }
 
 function renderItems() {
@@ -483,9 +487,15 @@ function bind() {
   syncEmpty();
   rte.addEventListener('input', (ev) => {
     markdownShortcuts(ev, rte);
-    autolinkAtCaret(ev);
+    // Mientras el teclado del móvil compone una palabra no se toca el texto; se hace al terminarla
+    if (!ev.isComposing) refreshRefsAtCaret(rte);
     e().html = sanitizeHtml(rte.innerHTML);
     syncEmpty();
+    changed();
+  });
+  rte.addEventListener('compositionend', () => {
+    refreshRefsAtCaret(rte);
+    e().html = sanitizeHtml(rte.innerHTML);
     changed();
   });
   rte.addEventListener('paste', (ev) => {
@@ -500,10 +510,21 @@ function bind() {
   rte.addEventListener('click', (ev) => {
     const a = ev.target.closest('a[href]');
     if (!a) return;
+    const library = isLibraryUrl(a.href);
     const open = () => window.open(a.href, '_blank', 'noopener');
-    // Ctrl+clic abre directamente; un toque normal (p. ej. en el móvil) ofrece abrirlo
-    if (ev.ctrlKey || ev.metaKey) open();
-    else if (window.getSelection().isCollapsed) openMenu(a, [{ label: 'Abrir enlace', icon: 'external', onSelect: open }]);
+    const read = () => openReader(a.href, a.textContent.trim() || 'Biblioteca del Evangelio');
+    // Ctrl+clic abre directamente; un toque normal deja el cursor para editar y ofrece abrirlo
+    if (ev.ctrlKey || ev.metaKey) return library ? read() : open();
+    if (!window.getSelection().isCollapsed) return;
+    openMenu(
+      a,
+      library
+        ? [
+            { label: `Leer ${a.textContent.trim()}`, icon: 'book', onSelect: read },
+            { label: 'Abrir en la Biblioteca', icon: 'external', onSelect: () => { markLeaving(); open(); } },
+          ]
+        : [{ label: 'Abrir enlace', icon: 'external', onSelect: open }],
+    );
   });
 
   const toolbar = root.querySelector('.toolbar');

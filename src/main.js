@@ -7,7 +7,7 @@ import { VIEWS, setLayout } from './views.js';
 import { TYPE_INFO, SPACES, PUBLIC_TYPES, normalizeUrl } from './types.js';
 import { openSettings, newSubject, editSubjectMenu, applyTheme, getThemePref, setThemePref } from './settings.js';
 import { toast, bindTooltips, openMenu } from './ui.js';
-import { openGospelSearch, updateGospelHint } from './gospel.js';
+import { openGospelSearch, updateGospelHint, bindLibraryLinks } from './gospel.js';
 import { submitPrivate, migrateJournal } from './private.js';
 import { newMeetingGroup, meetingGroupMenu } from './meetings.js';
 import { openMoreSheet, openCreateSheet, isNarrow } from './mobile.js';
@@ -353,6 +353,7 @@ function bindEvents() {
   });
 
   bindTooltips(document.body);
+  bindLibraryLinks();
 
   store.onWriteErrorHandler((err) => {
     console.error(err);
