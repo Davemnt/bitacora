@@ -1,7 +1,7 @@
 // Biblioteca del Evangelio: accesos a churchofjesuschrist.org y referencias de escrituras convertidas en enlaces.
 
 import { icon, esc } from './util.js';
-import { openModal } from './ui.js';
+import { confirmDialog } from './ui.js';
 
 const SITE = 'https://www.churchofjesuschrist.org';
 const LANG = 'lang=spa';
@@ -263,41 +263,54 @@ export function refreshRefsAtCaret(root) {
   placeCaret(block, offset, sel);
 }
 
-// ---------- Lector dentro de la app ----------
+// ---------- Abrir fuera de la app ----------
 
-/** Al salir a propósito a la Biblioteca, la app no se bloquea al volver. */
+/** Salida a propósito (Biblioteca, enlaces, cámara…): al volver, la sesión sigue abierta. */
 export const markLeaving = () => (document.body.dataset.picking = String(Date.now()));
 
-/** Muestra una página de la Biblioteca del Evangelio dentro de la app, sin salir de ella. */
-export function openReader(url, title = 'Biblioteca del Evangelio') {
-  openModal({
-    title,
-    size: 'reader',
-    render(body, close) {
-      body.innerHTML = `
-        <iframe class="reader-frame" src="${esc(url)}" title="${esc(title)}" allow="fullscreen"></iframe>
-        <div class="reader-actions">
-          <a class="btn btn-ghost btn-sm" href="${esc(url)}" target="_blank" rel="noopener noreferrer" data-external>${icon('external')}Abrir en la Biblioteca</a>
-        </div>`;
-      body.querySelector('[data-external]').addEventListener('click', () => {
-        markLeaving();
-        close();
-      });
-    },
-  });
+const isAndroid = () => /Android/i.test(navigator.userAgent);
+
+/**
+ * Abre un enlace de la Biblioteca fuera de Bitácora, donde ya tienes tu cuenta iniciada:
+ * en Android, en la app Biblioteca del Evangelio; en el resto, en una pestaña nueva.
+ */
+export function openLibrary(url) {
+  markLeaving();
+  if (!isAndroid()) {
+    window.open(url, '_blank', 'noopener');
+    return;
+  }
+  const u = new URL(url);
+  // El ancla (#p21) no cabe en un enlace intent; el versículo ya va marcado en ?id=p21
+  location.href = `intent://${u.host}${u.pathname}${u.search}#Intent;scheme=https;package=org.lds.ldssa;end`;
+  // Si la app no está instalada, la página sigue a la vista: se ofrece el navegador
+  setTimeout(async () => {
+    if (document.visibilityState !== 'visible') return;
+    const ok = await confirmDialog({
+      title: 'Abrir en el navegador',
+      message: 'No se pudo abrir la app Biblioteca del Evangelio. ¿Abrir el enlace en una pestaña nueva?',
+      confirmText: 'Abrir',
+    });
+    if (ok) {
+      markLeaving();
+      window.open(url, '_blank', 'noopener');
+    }
+  }, 1500);
 }
 
-/** Cualquier enlace a la Biblioteca (fuera del editor) se abre en el lector. */
-export function bindLibraryLinks() {
+/** Enlaces fuera del editor: los de la Biblioteca van a la app o a una pestaña nueva, y ninguno cierra la sesión. */
+export function bindExternalLinks() {
   document.addEventListener(
     'click',
     (e) => {
       const a = e.target.closest('a[href]');
-      if (!a || a.closest('.rte') || a.hasAttribute('data-external') || e.ctrlKey || e.metaKey || e.shiftKey) return;
-      if (!isLibraryUrl(a.href)) return;
-      e.preventDefault();
-      const title = (a.querySelector('b')?.textContent || a.textContent).trim().replace(/\s+/g, ' ').slice(0, 60);
-      openReader(a.href, title || 'Biblioteca del Evangelio');
+      if (!a || a.closest('.rte') || !/^https?:/i.test(a.getAttribute('href') || '')) return;
+      if (isLibraryUrl(a.href) && isAndroid() && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        e.preventDefault();
+        openLibrary(a.href);
+        return;
+      }
+      markLeaving();
     },
     true,
   );
@@ -321,8 +334,7 @@ export function updateGospelHint(input) {
 export function openGospelSearch(form) {
   const q = form.querySelector('input').value.trim();
   if (!q) return;
-  const ref = parseReference(q);
-  openReader(ref?.url || searchUrl(q), ref ? ref.label : `Buscar «${q}»`);
+  openLibrary(parseReference(q)?.url || searchUrl(q));
 }
 
 export function gospelLinks() {

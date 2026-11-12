@@ -66,7 +66,7 @@ export const getState = () => state;
 
 // ---------- Normalización ----------
 
-export const TYPES = ['journal', 'note', 'meeting', 'idea', 'clip', 'list', 'link'];
+export const TYPES = ['journal', 'note', 'meeting', 'idea', 'clip', 'list', 'link', 'custom'];
 export const PRIVATE = 'private';
 
 function normalizeEntry(d) {
@@ -103,7 +103,7 @@ function normalizeNotebook(d, i) {
   return {
     id: d.id,
     name: d.name || 'Sin nombre',
-    kind: d.kind === 'meeting' ? 'meeting' : 'subject', // materia de estudio o grupo de reuniones
+    kind: ['meeting', 'space'].includes(d.kind) ? d.kind : 'subject', // materia, grupo de reuniones o categoría propia
     color: d.color || NOTEBOOK_COLORS[i % NOTEBOOK_COLORS.length],
     icon: d.icon || '',
     createdAt: d.createdAt || '',
@@ -434,7 +434,7 @@ export function saveNotebook(nb) {
   const data = {
     id: nb.id || uid(),
     name: nb.name.trim(),
-    kind: nb.kind === 'meeting' ? 'meeting' : 'subject',
+    kind: ['meeting', 'space'].includes(nb.kind) ? nb.kind : 'subject',
     color: nb.color || NOTEBOOK_COLORS[state.notebooks.length % NOTEBOOK_COLORS.length],
     icon: nb.icon || '',
     createdAt: nb.createdAt || new Date().toISOString(),
@@ -448,7 +448,8 @@ export async function deleteNotebook(id) {
   await deleteDoc(doc(db, 'categories', id)).catch(onWriteError);
 }
 
-export const subjects = () => state.notebooks.filter((n) => n.kind !== 'meeting');
+export const subjects = () => state.notebooks.filter((n) => n.kind === 'subject');
+export const customSpaces = () => state.notebooks.filter((n) => n.kind === 'space');
 export const meetingGroups = () => state.notebooks.filter((n) => n.kind === 'meeting');
 
 export function getNotebook(id) {

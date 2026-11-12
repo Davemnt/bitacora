@@ -3,6 +3,7 @@
 import * as store from './store.js';
 import { SPACES, PUBLIC_TYPES } from './types.js';
 import { openModal } from './ui.js';
+import { tint } from './spaces.js';
 import { icon, esc } from './util.js';
 
 export const isNarrow = () => matchMedia('(max-width: 860px)').matches;
@@ -23,9 +24,9 @@ function sheet(title, render) {
   });
 }
 
-function tile(href, iconName, type, label, count) {
+function tile(href, iconName, type, label, count, style = '') {
   return `
-    <a class="sheet-tile t-${type}" href="${href}">
+    <a class="sheet-tile t-${type}" ${style} href="${href}">
       <span class="sheet-tile-ic">${icon(iconName)}</span>
       <span class="sheet-tile-label">${esc(label)}</span>
       ${count ? `<span class="sheet-tile-count">${count}</span>` : ''}
@@ -45,7 +46,9 @@ export function openMoreSheet(onAction) {
   const spaces = Object.entries(SPACES)
     .filter(([k]) => k !== 'home' && (k !== 'journal' || count('journal')))
     .map(([k, s]) => tile(`#/${k}`, s.icon, s.type, s.label, k === 'private' ? (privateOpen ? privateEntries.length : 0) : count(s.type)));
+  store.customSpaces().forEach((s) => spaces.push(tile(`#/c/${s.id}`, s.icon || 'folder', 'custom', s.name, entries.filter((e) => e.type === 'custom' && e.category === s.id).length, tint(s.color))));
   spaces.push(tile('#/favorites', 'star', 'fav', 'Favoritos', entries.filter((e) => e.favorite).length));
+  spaces.push(`<button class="sheet-tile sheet-tile-add" data-sheet-action="new-space"><span class="sheet-tile-ic">${icon('plus')}</span><span class="sheet-tile-label">Nueva categoría</span></button>`);
 
   const chip = (href, dot, label) => `<a class="sheet-chip" href="${href}">${dot ? `<i class="dot" style="background:${dot}"></i>` : ''}${esc(label)}</a>`;
   const tagCounts = new Map();
@@ -82,6 +85,15 @@ export function openCreateSheet(onPick) {
             <span class="sheet-tile-ic">${icon(t === 'journal' ? 'lock' : info.icon)}</span>
             <span class="sheet-tile-label">${esc(info.newLabel)}</span>
           </button>`).join('')}
+        ${store.customSpaces().map((s) => `
+          <button class="sheet-tile" ${tint(s.color)} data-create="custom:${s.id}">
+            <span class="sheet-tile-ic">${icon(s.icon || 'folder')}</span>
+            <span class="sheet-tile-label">${esc(s.name)}</span>
+          </button>`).join('')}
+        <button class="sheet-tile sheet-tile-add" data-create="__new-space">
+          <span class="sheet-tile-ic">${icon('plus')}</span>
+          <span class="sheet-tile-label">Nueva categoría</span>
+        </button>
       </div>`;
     body.addEventListener('click', (e) => {
       const b = e.target.closest('[data-create]');

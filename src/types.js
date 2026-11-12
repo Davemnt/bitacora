@@ -8,6 +8,8 @@ export const TYPE_INFO = {
   clip: { label: 'Recorte', short: 'Recorte', icon: 'quote-mark', space: 'clips', newLabel: 'Recorte o cita' },
   list: { label: 'Lista', short: 'Lista', icon: 'checklist', space: 'lists', newLabel: 'Lista' },
   link: { label: 'Enlace', short: 'Enlace', icon: 'link', space: 'links', newLabel: 'Enlace' },
+  // Nota de una categoría propia; el nombre, icono y color salen de la categoría (ver spaces.js)
+  custom: { label: 'Nota de categoría', short: 'Mis categorías', icon: 'folder', space: 'home', newLabel: 'Nota', hidden: true },
   // Cifrada con su propio código; solo se crea y se ve dentro de la sección Privado
   private: { label: 'Entrada de diario personal', short: 'Diario personal', icon: 'lock', space: 'private', newLabel: 'Entrada de diario', hidden: true },
 };

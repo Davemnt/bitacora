@@ -10,6 +10,7 @@ import { renderGospel, gospelLinks } from './gospel.js';
 import { renderPrivate } from './private.js';
 import { renderMeetings, openItems, followUp } from './meetings.js';
 import { parseReference } from './gospel.js';
+import { CUSTOM, entryInfo, tint } from './spaces.js';
 
 const PAGE_SIZE = 60;
 
@@ -48,6 +49,13 @@ function fmtWhen(iso) {
 
 function typeIcon(type) {
   return `<span class="type-ic t-${type}" title="${TYPE_INFO[type].label}">${icon(TYPE_INFO[type].icon)}</span>`;
+}
+
+/** Icono de una entrada; las de categorías propias llevan el icono y color de su categoría. */
+function typeIconOf(e) {
+  if (e.type !== CUSTOM) return typeIcon(e.type);
+  const i = entryInfo(e);
+  return `<span class="type-ic" ${tint(i.color)} title="${esc(i.label)}">${icon(i.icon)}</span>`;
 }
 
 function headingOf(e) {
@@ -102,7 +110,7 @@ export function row(e, query = '') {
   const lead =
     dated
       ? `<span class="row-date"><b>${parseKey(e.date).getDate()}</b><small>${esc(fmtWeekdayShort(e.date))}</small></span>`
-      : typeIcon(e.type);
+      : typeIconOf(e);
   let sub = '';
   if (e.type === 'link') sub = esc(e.title ? domainOf(e.url) : e.url.replace(/^https?:\/\/(www\.)?/, ''));
   else if (e.type === 'clip' && (e.source.author || e.source.work)) sub = '— ' + esc([e.source.author, e.source.work].filter(Boolean).join(', '));
@@ -197,7 +205,7 @@ export function card(e, query = '') {
   return `
     <article class="card-item card-${e.type}" data-open="${e.id}" tabindex="0">
       ${img}
-      ${e.type !== 'idea' ? `<div class="link-head">${typeIcon(e.type)}<span class="muted">${TYPE_INFO[e.type].short}</span></div>` : ''}
+      ${e.type !== 'idea' ? `<div class="link-head">${typeIconOf(e)}<span class="muted">${esc(entryInfo(e).short)}</span></div>` : ''}
       ${e.title ? `<h3 class="card-title">${highlight(e.title, query)}</h3>` : ''}
       ${e.content ? `<p class="card-text ${e.type === 'idea' && !e.title ? 'card-text-lg' : ''}">${highlight(excerpt(e.content, query, e.type === 'idea' ? 360 : 200), query)}</p>` : ''}
       ${foot}
@@ -234,7 +242,7 @@ function layoutToggle() {
 /** Caja de tamaño uniforme para la cuadrícula. */
 export function box(e, query = '') {
   const photo = e.attachments.find((a) => a.type?.startsWith('image/'));
-  const kind = e.type === 'journal' ? esc(fmtShort(e.date)) : e.type === 'link' ? esc(domainOf(e.url) || 'Enlace') : TYPE_INFO[e.type].short;
+  const kind = e.type === 'journal' ? esc(fmtShort(e.date)) : e.type === 'link' ? esc(domainOf(e.url) || 'Enlace') : esc(entryInfo(e).short);
   let title = e.title;
   let text = e.content || '';
   if (!title) {
@@ -265,7 +273,7 @@ export function box(e, query = '') {
     <article class="box t-${e.type}" data-open="${e.id}" tabindex="0">
       ${photo ? `<img class="box-img" src="${photo.data}" alt="" loading="lazy" />` : ''}
       <div class="box-top">
-        ${typeIcon(e.type)}<span class="box-kind truncate">${kind}</span>
+        ${typeIconOf(e)}<span class="box-kind truncate">${kind}</span>
         <span class="grow"></span>
         ${e.type === 'journal' && e.mood ? `<span class="mood-sm" title="${moodLabel(e.mood)}">${moodIcon(e.mood)}</span>` : ''}
         ${e.pinned ? `<span class="mini-ic" title="Fijado">${icon('pin')}</span>` : ''}
@@ -333,6 +341,107 @@ function widget(title, iconName, body, action = '') {
 }
 
 /** Calendario del mes: marca los días con entradas de diario. */
+/** Día al que pertenece una entrada: su fecha si la tiene (diario, reuniones); si no, el día en que se creó. */
+const DATED = ['journal', 'private', 'meeting'];
+export const dayOf = (e) => (DATED.includes(e.type) ? e.date : dateKey(new Date(e.createdAt)));
+
+/** Notas agrupadas por día (lo privado solo cuenta, nunca se lista fuera del Diario personal). */
+function notesByDay(entries, privateEntries) {
+  const byDay = new Map();
+  const add = (key, e) => {
+    if (!byDay.has(key)) byDay.set(key, []);
+    byDay.get(key).push(e);
+  };
+  entries.forEach((e) => add(dayOf(e), e));
+  privateEntries.forEach((e) => add(e.date, e));
+  return byDay;
+}
+
+/**
+ * Calendario de actividad de Inicio: cada día con notas se colorea (más intenso cuantas más hay) con un punto
+ * por tipo. Al tocar un día, la lista central muestra solo sus notas.
+ */
+function activityCal(byDay, month, selected) {
+  const y = month.getFullYear();
+  const m = month.getMonth();
+  const offset = (new Date(y, m, 1, 12).getDay() + 6) % 7;
+  const daysInMonth = new Date(y, m + 1, 0).getDate();
+  const today = dateKey();
+  const prefix = dateKey(new Date(y, m, 1, 12)).slice(0, 7);
+  let monthNotes = 0;
+  let monthDays = 0;
+  const cells = [];
+  for (let i = 0; i < 42; i++) {
+    if (i >= offset + daysInMonth && i % 7 === 0) break;
+    const d = new Date(y, m, 1 - offset + i, 12);
+    const key = dateKey(d);
+    const list = byDay.get(key) || [];
+    const n = list.length;
+    if (n && key.startsWith(prefix)) {
+      monthNotes += n;
+      monthDays++;
+    }
+    const level = n >= 4 ? 3 : n >= 2 ? 2 : n ? 1 : 0;
+    const types = [...new Set(list.map((e) => e.type))].slice(0, 3);
+    const tip = n ? `<b>${esc(fmtShort(key))}</b><br>${n} ${n === 1 ? 'nota' : 'notas'}` : '';
+    cells.push(`
+      <button class="cal-cell ${d.getMonth() === m ? '' : 'out'} ${key === today ? 'today' : ''} ${key === selected ? 'sel' : ''} ${level ? 'lvl' + level : ''}" data-hday="${key}"
+        ${tip ? `data-tip="${tip}"` : ''} aria-pressed="${key === selected}" aria-label="${esc(fmtLong(key))}${n ? `, ${n} ${n === 1 ? 'nota' : 'notas'}` : ''}">
+        <span class="cal-num">${d.getDate()}</span>
+        ${types.length ? `<span class="cal-dots">${types.map((t) => `<i class="t-${t}"></i>`).join('')}</span>` : ''}
+      </button>`);
+  }
+  return `
+    <div class="mini-cal act-cal">
+      <div class="cal-top">
+        <h3>${fmtMonthYear(new Date(y, m, 1, 12))}</h3>
+        <div class="cal-nav">
+          <button class="icon-btn icon-btn-sm" data-hcal="prev" aria-label="Mes anterior">${icon('chevron-left')}</button>
+          <button class="btn btn-ghost btn-xs" data-hcal="today">Hoy</button>
+          <button class="icon-btn icon-btn-sm" data-hcal="next" aria-label="Mes siguiente">${icon('chevron-right')}</button>
+        </div>
+      </div>
+      <div class="cal-grid cal-wd">${['L', 'M', 'X', 'J', 'V', 'S', 'D'].map((d) => `<span>${d}</span>`).join('')}</div>
+      <div class="cal-grid">${cells.join('')}</div>
+      <p class="act-summary">${monthNotes ? `${monthNotes} ${monthNotes === 1 ? 'nota' : 'notas'} en ${monthDays} ${monthDays === 1 ? 'día' : 'días'} este mes` : 'Sin notas este mes'} · <span>toca un día para ver sus notas</span></p>
+    </div>`;
+}
+
+/** Sección central filtrada por el día elegido en el calendario. */
+function daySection(byDay, day) {
+  const list = byDay.get(day) || [];
+  const shown = list.filter((e) => e.type !== 'private').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const hidden = list.length - shown.length;
+  const days = [...byDay.keys()].sort();
+  const prev = days.filter((k) => k < day).at(-1);
+  const next = days.find((k) => k > day);
+  const step = (dir, target, label) =>
+    `<button class="icon-btn icon-btn-sm" data-hstep="${target || ''}" ${target ? '' : 'disabled'} aria-label="${label}" ${target ? `title="${label}: ${esc(fmtShort(target))}"` : ''}>${icon(dir)}</button>`;
+  return `
+    <section class="home-sec day-sec" id="daySection">
+      <div class="sec-head day-head">
+        <div class="day-title">
+          ${step('chevron-left', prev, 'Día anterior con notas')}
+          <h2>${icon('calendar')}<span>${esc(capitalize(fmtLong(day)))}</span></h2>
+          ${step('chevron-right', next, 'Día siguiente con notas')}
+        </div>
+        <button class="btn btn-ghost btn-sm" data-hclear>${icon('layers')}Ver todas</button>
+      </div>
+      <p class="day-count">${list.length ? `${list.length} ${list.length === 1 ? 'nota' : 'notas'}` : 'Sin notas'}</p>
+      <div class="day-body">
+        ${shown.length ? rows(shown, '', 500) : ''}
+        ${hidden ? `<a class="act-private" href="#/private">${icon('lock')}${hidden} ${hidden === 1 ? 'entrada' : 'entradas'} en tu Diario personal</a>` : ''}
+        ${!list.length ? `
+          <div class="empty empty-day">
+            <div class="empty-ic">${icon('pen')}</div>
+            <h3>No escribiste nada este día</h3>
+            <p>¿Quieres anotar algo?</p>
+            <button class="btn btn-primary btn-sm" data-new="journal" data-date="${day}">${icon('pen')}Escribir en este día</button>
+          </div>` : ''}
+      </div>
+    </section>`;
+}
+
 function miniCal(journal, month, { selected = '', attr = 'data-goday', nav = false, cls = 'mini-cal' } = {}) {
   const days = new Map();
   journal.forEach((e) => days.set(e.date, days.get(e.date) || e.mood || -1));
@@ -392,6 +501,7 @@ export function renderHome(view, route, ctx) {
   const today = dateKey();
   // El calendario marca también los días del Diario personal (solo fechas, nunca títulos ni texto)
   const privateEntries = store.getState().privateEntries;
+  const byDay = notesByDay(entries, privateEntries);
   const journal = entries.filter((e) => e.type === 'journal').concat(privateEntries);
   const todays = entries.filter((e) => e.type === 'journal' && e.date === today);
   const privateToday = privateEntries.filter((e) => e.date === today).length;
@@ -405,6 +515,7 @@ export function renderHome(view, route, ctx) {
   const library = Object.entries(SPACES)
     .filter(([k]) => k !== 'home' && (k !== 'journal' || entries.some((e) => e.type === 'journal')))
     .map(([k, sp]) => `<a class="lib-item t-${sp.type}" href="#/${k}">${icon(sp.icon)}<span>${sp.label}</span><b>${k === 'private' ? '' : entries.filter((e) => e.type === sp.type).length}</b></a>`)
+    .concat(store.customSpaces().map((s) => `<a class="lib-item" ${tint(s.color)} href="#/c/${s.id}">${icon(s.icon || 'folder')}<span class="truncate">${esc(s.name)}</span><b>${entries.filter((e) => e.type === CUSTOM && e.category === s.id).length}</b></a>`))
     .join('');
 
   view.innerHTML = `
@@ -428,13 +539,16 @@ export function renderHome(view, route, ctx) {
             ${PUBLIC_TYPES
               .map(([t, info]) => `<button class="quick-btn" data-new="${t}">${typeIcon(t)}<span>${info.newLabel}</span></button>`)
               .join('')}
+            ${store.customSpaces().map((s) => `<button class="quick-btn" data-new="custom:${s.id}"><span class="type-ic" ${tint(s.color)}>${icon(s.icon || 'folder')}</span><span>${esc(s.name)}</span></button>`).join('')}
+            <button class="quick-btn quick-add" data-action="new-space">${icon('plus')}<span>Categoría</span></button>
           </div>
 
+          ${ctx.homeDay ? daySection(byDay, ctx.homeDay) : `
           <section class="home-sec">
             <div class="sec-head"><h2>${icon('history')}Reciente</h2>${layoutToggle()}</div>
             ${!ready ? loading() : recent.length ? rows(recent) : empty('layers', 'Todo empieza aquí', 'Escribe una idea arriba o crea tu primera nota.')}
             ${entries.length > recent.length ? '<div class="more-wrap"><button class="btn btn-ghost btn-sm" data-more>Mostrar más</button></div>' : ''}
-          </section>
+          </section>`}
         </div>
 
         <aside class="dash-side">
@@ -448,7 +562,7 @@ export function renderHome(view, route, ctx) {
               : `<button class="today-cta" data-new="journal">${icon('pen')}<span><b>¿Qué tal tu día?</b><small>Aún no has escrito hoy.</small></span>${icon('chevron-right')}</button>`,
             '<a class="link-btn" href="#/private">Ver diario</a>',
           )}
-          ${widget('Calendario', 'calendar', miniCal(journal, firstOfMonthDate(new Date())))}
+          ${widget('Calendario', 'calendar', activityCal(byDay, ctx.homeMonth || firstOfMonthDate(new Date()), ctx.homeDay))}
           ${followPending.length ? widget('Seguimiento', 'check-square', followUp(followPending.slice(0, 6)), `<a class="link-btn" href="#/meetings">${followPending.length > 6 ? `Ver los ${followPending.length}` : 'Reuniones'}</a>`) : ''}
           ${pinned.length ? widget('Fijado', 'pin', `<div class="rows rows-compact">${pinned.map((e) => row(e)).join('')}</div>`) : ''}
           ${openLists.length ? widget('Listas en curso', 'checklist', `<div class="widget-cards">${openLists.map((e) => card(e)).join('')}</div>`, '<a class="link-btn" href="#/lists">Ver todas</a>') : ''}
@@ -638,6 +752,35 @@ export function renderLinks(view, route, ctx) {
     </div>`;
 }
 
+// ---------- Categorías propias ----------
+
+export function renderSpace(view, route, ctx) {
+  const s = store.getNotebook(route.parts[1]);
+  if (!s || s.kind !== 'space') {
+    view.innerHTML = `<div class="page">${empty('folder', 'No se encontró', 'Puede que la categoría se haya eliminado.')}</div>`;
+    return;
+  }
+  const list = store.getState().entries.filter((e) => e.type === CUSTOM && e.category === s.id);
+  view.innerHTML = `
+    <div class="page">
+      <header class="page-head">
+        <div class="page-head-main">
+          <span class="page-ic" ${tint(s.color)}>${icon(s.icon || 'folder')}</span>
+          <div>
+            <h1 class="page-title">${esc(s.name)}</h1>
+            <p class="page-blurb">${list.length} ${list.length === 1 ? 'nota' : 'notas'}</p>
+          </div>
+        </div>
+        <div class="page-actions">
+          ${layoutToggle()}
+          <button class="icon-btn" data-space-menu="${s.id}" aria-label="Opciones de la categoría">${icon('more')}</button>
+          <button class="btn btn-primary btn-sm" data-new="custom:${s.id}">${icon('plus')}Nota</button>
+        </div>
+      </header>
+      ${!store.getState().ready ? loading() : list.length ? rows(list, '', ctx.limit) : empty(s.icon || 'folder', 'Todavía no hay notas', `Crea la primera nota de ${s.name}.`, { label: 'Nueva nota', attrs: `data-new="custom:${s.id}"` })}
+    </div>`;
+}
+
 // ---------- Listados mixtos ----------
 
 export function renderFavorites(view, route, ctx) {
@@ -703,6 +846,7 @@ export const VIEWS = {
   tag: renderTag,
   search: renderSearch,
   gospel: renderGospel,
+  c: renderSpace,
   meetings: renderMeetings,
   private: renderPrivate,
 };

@@ -2,8 +2,9 @@
 
 import * as store from './store.js';
 import { MAX_DOC_BYTES } from './store.js';
-import { TYPE_INFO, SPACES, PUBLIC_TYPES, normalizeUrl } from './types.js';
-import { refreshRefsAtCaret, linkifyRefs, isLibraryUrl, openReader, markLeaving } from './gospel.js';
+import { TYPE_INFO, PUBLIC_TYPES, normalizeUrl } from './types.js';
+import { CUSTOM, entryInfo, tint, spaceDialog } from './spaces.js';
+import { refreshRefsAtCaret, linkifyRefs, isLibraryUrl, openLibrary, markLeaving } from './gospel.js';
 import { toast, openMenu, confirmDialog, promptDialog, openModal } from './ui.js';
 import {
   icon, moodIcon, MOODS, esc, fmtLong, fmtTime, fmtShort, debounce, sanitizeHtml, htmlToText, countWords,
@@ -18,6 +19,7 @@ const PLACEHOLDERS = {
   list: ['Nombre de la lista', 'Notas (opcional)'],
   link: ['Título del enlace', '¿Por qué lo guardas? (opcional)'],
   meeting: ['Tema de la reunión', 'Apuntes de la reunión…'],
+  custom: ['Título', 'Escribe aquí…'],
   private: ['Título (opcional)', 'Escribe con confianza: solo tú puedes leer esto…'],
 };
 
@@ -107,7 +109,7 @@ function setSaveState(text, error = false) {
 function render(view) {
   const e = current.entry;
   const info = TYPE_INFO[e.type];
-  const space = SPACES[info.space];
+  const where = entryInfo(e);
   const subject = (e.type === 'note' || e.type === 'meeting') && store.getNotebook(e.category);
   const [titlePh, bodyPh] = PLACEHOLDERS[e.type];
 
@@ -116,7 +118,7 @@ function render(view) {
       <div class="note-bar">
         <button class="icon-btn" data-act="back" aria-label="Volver">${icon('arrow-left')}</button>
         <nav class="crumbs" aria-label="Ubicación">
-          <a href="#/${info.space}"><span class="type-ic t-${e.type}">${icon(space.icon)}</span><span class="crumb-text">${space.label}</span></a>
+          <a href="${where.href}"><span class="type-ic t-${e.type}" ${tint(where.color)}>${icon(where.icon)}</span><span class="crumb-text">${esc(where.spaceLabel)}</span></a>
           ${subject ? `<span class="crumb-sep">/</span><a href="#/${info.space}/${subject.id}"><span class="crumb-text">${esc(subject.name)}</span></a>` : ''}
         </nav>
         <span class="grow"></span>
@@ -125,11 +127,12 @@ function render(view) {
         <button class="icon-btn" data-act="more" aria-label="Más opciones">${icon('more')}</button>
       </div>
 
+      <div class="note-sheet">
       <div class="note-body">
         <textarea class="title-input" rows="1" placeholder="${titlePh}" aria-label="Título" maxlength="200">${esc(e.title)}</textarea>
 
         <div class="props">
-          ${e.type === 'private' ? '' : prop('layers', 'Tipo', `<select class="prop-select" data-type>${PUBLIC_TYPES.map(([t, i]) => `<option value="${t}" ${t === e.type ? 'selected' : ''}>${i.label}</option>`).join('')}</select>`)}
+          ${e.type === 'private' ? '' : prop('layers', 'Tipo', `<select class="prop-select" data-type>${PUBLIC_TYPES.map(([t, i]) => `<option value="${t}" ${t === e.type ? 'selected' : ''}>${i.label}</option>`).join('')}<optgroup label="Mis categorías">${store.customSpaces().map((s) => `<option value="custom:${s.id}" ${e.type === CUSTOM && e.category === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}<option value="__new-space">+ Nueva categoría…</option></optgroup></select>`)}
           ${isDiary(e.type) || e.type === 'meeting' ? prop('calendar', 'Fecha', `<label class="prop-date"><span data-date-label>${esc(fmtLong(e.date))}</span><input type="date" value="${e.date}" data-date aria-label="Fecha" /></label>`) : ''}
           ${isDiary(e.type) ? prop('smile', 'Ánimo', `<div class="moods" role="radiogroup" aria-label="Estado de ánimo">${MOODS.map((m) => `<button role="radio" aria-checked="${e.mood === m.value}" aria-label="${m.label}" title="${m.label}" class="mood-opt ${e.mood === m.value ? 'on' : ''}" data-mood="${m.value}">${moodIcon(m.value)}</button>`).join('')}<span class="mood-name">${e.mood ? MOODS[e.mood - 1].label : ''}</span></div>`) : ''}
           ${e.type === 'note' ? prop('study', 'Materia', `<select class="prop-select" data-subject><option value="">Sin materia</option>${store.subjects().map((n) => `<option value="${n.id}" ${n.id === e.category ? 'selected' : ''}>${esc(n.name)}</option>`).join('')}<option value="__new">+ Nueva materia…</option></select>`) : ''}
@@ -166,6 +169,7 @@ function render(view) {
       </div>
 
       <footer class="note-foot"></footer>
+      </div>
       <input type="file" accept="image/*" multiple hidden data-photo-input />
       <input type="file" multiple hidden data-file-input />
     </div>`;
@@ -180,7 +184,7 @@ function render(view) {
 }
 
 function prop(iconName, label, control) {
-  return `<div class="prop"><span class="prop-label">${icon(iconName)}${label}</span><div class="prop-value">${control}</div></div>`;
+  return `<div class="prop" title="${label}"><span class="prop-label">${icon(iconName)}<span class="prop-name">${label}</span></span><div class="prop-value">${control}</div></div>`;
 }
 
 function allTags() {
@@ -335,13 +339,28 @@ function bind() {
   });
 
   // Propiedades
-  root.querySelector('[data-type]')?.addEventListener('change', (ev) => {
+  root.querySelector('[data-type]')?.addEventListener('change', async (ev) => {
+    const select = ev.target;
+    const currentValue = e().type === CUSTOM ? `custom:${e().category}` : e().type;
+    let value = select.value;
     // Elegir «Entrada de diario» la pasa al Diario personal
-    if (ev.target.value === 'journal') {
-      ev.target.value = e().type;
+    if (value === 'journal') {
+      select.value = currentValue;
       return makePrivate();
     }
-    e().type = ev.target.value;
+    if (value === '__new-space') {
+      select.value = currentValue;
+      const s = await spaceDialog();
+      if (!s || !current) return;
+      value = `custom:${s.id}`;
+    }
+    if (value.startsWith('custom:')) {
+      e().type = CUSTOM;
+      e().category = value.slice(7);
+    } else {
+      if (e().type === CUSTOM) e().category = '';
+      e().type = value;
+    }
     const view = root.parentElement;
     render(view);
     changed();
@@ -511,20 +530,16 @@ function bind() {
     const a = ev.target.closest('a[href]');
     if (!a) return;
     const library = isLibraryUrl(a.href);
-    const open = () => window.open(a.href, '_blank', 'noopener');
-    const read = () => openReader(a.href, a.textContent.trim() || 'Biblioteca del Evangelio');
+    const open = () => {
+      if (library) return openLibrary(a.href);
+      markLeaving();
+      window.open(a.href, '_blank', 'noopener');
+    };
     // Ctrl+clic abre directamente; un toque normal deja el cursor para editar y ofrece abrirlo
-    if (ev.ctrlKey || ev.metaKey) return library ? read() : open();
+    if (ev.ctrlKey || ev.metaKey) return open();
     if (!window.getSelection().isCollapsed) return;
-    openMenu(
-      a,
-      library
-        ? [
-            { label: `Leer ${a.textContent.trim()}`, icon: 'book', onSelect: read },
-            { label: 'Abrir en la Biblioteca', icon: 'external', onSelect: () => { markLeaving(); open(); } },
-          ]
-        : [{ label: 'Abrir enlace', icon: 'external', onSelect: open }],
-    );
+    const label = library ? `Abrir ${a.textContent.trim()} en la Biblioteca` : 'Abrir enlace';
+    openMenu(a, [{ label, icon: 'external', onSelect: open }]);
   });
 
   const toolbar = root.querySelector('.toolbar');

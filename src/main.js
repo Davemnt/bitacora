@@ -7,10 +7,11 @@ import { VIEWS, setLayout } from './views.js';
 import { TYPE_INFO, SPACES, PUBLIC_TYPES, normalizeUrl } from './types.js';
 import { openSettings, newSubject, editSubjectMenu, applyTheme, getThemePref, setThemePref } from './settings.js';
 import { toast, bindTooltips, openMenu } from './ui.js';
-import { openGospelSearch, updateGospelHint, bindLibraryLinks } from './gospel.js';
+import { openGospelSearch, updateGospelHint, bindExternalLinks } from './gospel.js';
 import { submitPrivate, migrateJournal } from './private.js';
 import { newMeetingGroup, meetingGroupMenu } from './meetings.js';
 import { openMoreSheet, openCreateSheet, isNarrow } from './mobile.js';
+import { spaceDialog, spaceMenu, tint } from './spaces.js';
 import { hydrateIcons, icon, esc, dateKey, debounce } from './util.js';
 
 const $ = (id) => document.getElementById(id);
@@ -19,6 +20,8 @@ const ctx = {
   limit: 60,
   calMonth: firstOfMonth(new Date()),
   calDay: dateKey(),
+  homeMonth: firstOfMonth(new Date()), // calendario de Inicio
+  homeDay: null, // día elegido en el calendario de Inicio; null = todas las notas
 };
 let route = parseRoute();
 let booted = false;
@@ -110,11 +113,13 @@ function renderSidebar() {
   const { entries, status } = store.getState();
   const notebooks = store.subjects();
   const count = (type) => entries.filter((e) => e.type === type).length;
-  const activeSpace =
-    route.name === 'n' ? TYPE_INFO[store.getEntry(route.parts[1])?.type]?.space : route.name;
+  const open = route.name === 'n' && store.getEntry(route.parts[1]);
+  const activeSpace = open
+    ? open.type === 'custom' ? `c:${open.category}` : TYPE_INFO[open.type]?.space
+    : route.name === 'c' ? `c:${route.parts[1]}` : route.name;
 
-  const navItem = (key, href, label, iconName, n, cls = '') =>
-    `<a class="nav-item ${activeSpace === key ? 'active' : ''} ${cls}" href="${href}" ${activeSpace === key ? 'aria-current="page"' : ''}>${icon(iconName)}<span class="truncate">${label}</span>${n ? `<span class="count">${n}</span>` : ''}</a>`;
+  const navItem = (key, href, label, iconName, n, cls = '', style = '') =>
+    `<a class="nav-item ${activeSpace === key ? 'active' : ''} ${cls}" ${style} href="${href}" ${activeSpace === key ? 'aria-current="page"' : ''}>${icon(iconName)}<span class="truncate">${label}</span>${n ? `<span class="count">${n}</span>` : ''}</a>`;
 
   $('spaceNav').innerHTML = [
     navItem('home', '#/', 'Inicio', 'home'),
@@ -122,6 +127,9 @@ function renderSidebar() {
       // El diario sin cifrar solo se muestra mientras queden entradas por pasar al Diario personal
       .filter(([k]) => k !== 'home' && (k !== 'journal' || count('journal')))
       .map(([k, s]) => navItem(k, `#/${k}`, s.label, s.icon, k === 'private' ? store.getState().privateEntries.length : count(s.type), `t-${s.type}`)),
+    // Categorías propias
+    ...store.customSpaces().map((s) => navItem(`c:${s.id}`, `#/c/${s.id}`, esc(s.name), s.icon || 'folder', entries.filter((e) => e.type === 'custom' && e.category === s.id).length, 't-custom', tint(s.color))),
+    `<button class="nav-item nav-add" data-action="new-space">${icon('plus')}<span class="truncate">Nueva categoría</span></button>`,
     navItem('favorites', '#/favorites', 'Favoritos', 'star', entries.filter((e) => e.favorite).length),
     navItem('gospel', '#/gospel', 'Evangelio', 'library', 0, 't-gospel'),
   ].join('');
@@ -150,7 +158,7 @@ function renderSidebar() {
   document.querySelectorAll('.tabbar [data-space]').forEach((a) => a.classList.toggle('active', a.dataset.space === tabSpace));
 
   const titles = { favorites: 'Favoritos', tag: 'Etiqueta', search: 'Buscar', gospel: 'Evangelio' };
-  $('mobileTitle').textContent = route.name === 'n' ? '' : SPACES[route.name]?.label || titles[route.name] || '';
+  $('mobileTitle').textContent = route.name === 'n' ? '' : route.name === 'c' ? store.getNotebook(route.parts[1])?.name || '' : SPACES[route.name]?.label || titles[route.name] || '';
 
   const labels = { connecting: 'Conectando…', synced: 'Sincronizado', saving: 'Sincronizando…', offline: 'Sin conexión', error: 'Error de sincronización' };
   const sync = $('syncStatus');
@@ -159,11 +167,38 @@ function renderSidebar() {
   sync.querySelector('.sync-text').textContent = labels[status] || '';
 }
 
+/** Elige un día en el calendario de Inicio (o ninguno) y lleva la vista a sus notas. */
+function selectHomeDay(day) {
+  ctx.homeDay = day;
+  if (day) {
+    const date = new Date(day + 'T12:00');
+    if (date.getMonth() !== ctx.homeMonth.getMonth() || date.getFullYear() !== ctx.homeMonth.getFullYear()) ctx.homeMonth = firstOfMonth(date);
+  }
+  render();
+  const sec = $('daySection') || document.querySelector('.home-sec');
+  sec?.classList.add('swap');
+  // En el móvil el calendario queda abajo: se sube hasta la lista para ver el resultado
+  if (sec && isNarrow()) {
+    const top = sec.getBoundingClientRect().top - $('view').getBoundingClientRect().top + $('view').scrollTop - 12;
+    $('view').scrollTo({ top, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }
+}
+
 // ---------- Crear ----------
+
+function newSpace() {
+  return spaceDialog().then((s) => s && go(`#/c/${s.id}`));
+}
 
 let pendingDiary = null; // entrada de diario pedida con el Diario personal cerrado
 
 function newOf(type, fields = {}) {
+  if (type === '__new-space') return newSpace();
+  // «custom:<id>»: nota de una categoría propia
+  if (type.startsWith('custom:')) {
+    fields = { ...fields, category: type.slice(7) };
+    type = 'custom';
+  }
   // Las entradas de diario siempre van al Diario personal, cifradas
   if (type === 'journal' || type === 'private') {
     if (!store.getState().privateOpen) {
@@ -181,7 +216,12 @@ function openNewMenu(anchor) {
   if (isNarrow()) return openCreateSheet((t) => newOf(t));
   openMenu(
     anchor,
-    PUBLIC_TYPES.map(([t, info]) => ({ label: info.newLabel, icon: info.icon, onSelect: () => newOf(t) })),
+    [
+      ...PUBLIC_TYPES.map(([t, info]) => ({ label: info.newLabel, icon: info.icon, onSelect: () => newOf(t) })),
+      ...store.customSpaces().map((s) => ({ label: s.name, icon: s.icon || 'folder', onSelect: () => newOf(`custom:${s.id}`) })),
+      '-',
+      { label: 'Nueva categoría…', icon: 'plus', onSelect: newSpace },
+    ],
   );
 }
 
@@ -247,6 +287,16 @@ function bindEvents() {
       ctx.calMonth = firstOfMonth(new Date(d.goday + 'T12:00'));
       return go('#/journal?modo=calendario');
     }
+    if (d.hday) return selectHomeDay(ctx.homeDay === d.hday ? null : d.hday); // tocar de nuevo el día lo quita
+    if (d.hstep) return selectHomeDay(d.hstep);
+    if ('hclear' in d) return selectHomeDay(null);
+    if (d.hcal) {
+      const m = ctx.homeMonth;
+      if (d.hcal === 'prev') ctx.homeMonth = new Date(m.getFullYear(), m.getMonth() - 1, 1, 12);
+      if (d.hcal === 'next') ctx.homeMonth = new Date(m.getFullYear(), m.getMonth() + 1, 1, 12);
+      if (d.hcal === 'today') return selectHomeDay(dateKey());
+      return render();
+    }
     if (d.day) {
       ctx.calDay = d.day;
       const day = new Date(d.day + 'T12:00');
@@ -269,10 +319,13 @@ function bindEvents() {
     }
     if (d.subjectMenu) return editSubjectMenu(t, d.subjectMenu, () => go('#/study'));
     if (d.groupMenu) return meetingGroupMenu(t, d.groupMenu, () => go('#/meetings'));
+    if (d.spaceMenu) return spaceMenu(t, d.spaceMenu, () => go('#/'));
 
     switch (d.action) {
       case 'new':
         return openNewMenu(t);
+      case 'new-space':
+        return newSpace();
       case 'new-meeting-group':
         return newMeetingGroup().then((nb) => nb && go(`#/meetings/${nb.id}`));
       case 'new-subject':
@@ -281,6 +334,7 @@ function bindEvents() {
         return openMoreSheet((action) => {
           if (action === 'settings') openSettings();
           else if (action === 'lock') lockNow();
+          else if (action === 'new-space') newSpace();
           else if (action === 'toggle-theme') setThemePref(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
         });
       case 'open-sidebar':
@@ -353,7 +407,7 @@ function bindEvents() {
   });
 
   bindTooltips(document.body);
-  bindLibraryLinks();
+  bindExternalLinks();
 
   store.onWriteErrorHandler((err) => {
     console.error(err);
@@ -412,6 +466,8 @@ function watchActivity() {
   const ping = debounce(markActive, 1000);
   ['pointerdown', 'keydown', 'scroll'].forEach((ev) => document.addEventListener(ev, ping, { passive: true, capture: true }));
   const check = () => {
+    // Solo mientras la app está a la vista; el tiempo fuera lo decide el aviso de visibilidad
+    if (document.visibilityState !== 'visible') return;
     if (!$('app').hidden && getAutolock() && !isUnlocked()) lockNow();
   };
   // Al salir de la app (bloquear el teléfono, cambiar de app o de pestaña) se bloquea según el ajuste.
@@ -419,16 +475,19 @@ function watchActivity() {
   let hiddenAt = 0;
   document.addEventListener('visibilitychange', () => {
     const appOpen = !$('app').hidden;
-    const picking = Date.now() - Number(document.body.dataset.picking || 0) < 10 * 60000;
+    // Salida a propósito (abrir la Biblioteca o un enlace, la cámara, archivos) hace menos de una hora
+    const leftOnPurpose = Date.now() - Number(document.body.dataset.picking || 0) < 60 * 60000;
     if (document.visibilityState === 'hidden') {
       if (isEditing()) leaveNoteSoftly();
       hiddenAt = Date.now();
-      if (appOpen && !picking && getHideLock() === 0) lockNow();
+      if (appOpen && !leftOnPurpose && getHideLock() === 0) lockNow();
       return;
     }
     delete document.body.dataset.picking;
+    // Al volver de leer en la Biblioteca la sesión sigue abierta: ese rato no cuenta como inactividad
+    if (leftOnPurpose) return markActive();
     const wait = getHideLock();
-    if (appOpen && !picking && wait > 0 && hiddenAt && Date.now() - hiddenAt >= wait * 60000) return lockNow();
+    if (appOpen && wait > 0 && hiddenAt && Date.now() - hiddenAt >= wait * 60000) return lockNow();
     check();
   });
   // En el ordenador el selector de archivos no oculta la página: la marca se quita al volver el foco
