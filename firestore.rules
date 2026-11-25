@@ -1,33 +1,42 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // 🔒 REGLAS DE SEGURIDAD MÁXIMA PARA CLIENTE PRIVADO
-    // Solo permite acceso a datos específicos del sistema
-    
-    // Documento de usuario para PIN
-    match /users/mainUser {
-      allow read: if true;
-      allow write: if request.resource.data.keys().hasAll(['pin']) &&
-                   request.resource.data.pin is string &&
-                   request.resource.data.pin.matches('^[0-9]{4,8}$');
+    // Solo la cuenta de Google dueña de esta Bitácora puede leer y escribir.
+    // La dueña es la primera cuenta que entra en la app: queda guardada en config/owner y no se puede cambiar.
+
+    function signedIn() {
+      return request.auth != null;
     }
-    
-    // Colección de notas - ACCESO COMPLETO SIN RESTRICCIONES
-    match /notes/{noteId} {
-      allow read, write: if true;
+
+    function ownerDoc() {
+      return /databases/$(database)/documents/config/owner;
     }
-    
-    // Colección de categorías - ACCESO COMPLETO SIN RESTRICCIONES
-    match /categories/{categoryId} {
-      allow read, write: if true;
+
+    function isOwner() {
+      return signedIn() && exists(ownerDoc()) && get(ownerDoc()).data.uid == request.auth.uid;
     }
-    
-    // Colección de configuración - Para sincronizar PIN entre dispositivos
+
+    // Dueño: cualquiera con sesión puede ver si está libre; solo se crea una vez y para uno mismo
+    match /config/owner {
+      allow read: if signedIn() && (resource == null || resource.data.uid == request.auth.uid);
+      allow create: if signedIn() && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // PIN, configuración del Diario personal, etc.
     match /config/{configId} {
-      allow read, write: if true;
+      allow read, write: if configId != 'owner' && isOwner();
     }
-    
-    // 🚫 Denegar todo lo demás
+
+    match /notes/{noteId} {
+      allow read, write: if isOwner();
+    }
+
+    match /categories/{categoryId} {
+      allow read, write: if isOwner();
+    }
+
+    // Todo lo demás (incluido el PIN de la versión antigua en users/mainUser) queda cerrado
     match /{document=**} {
       allow read, write: if false;
     }

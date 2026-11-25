@@ -27,7 +27,7 @@ const firebaseConfig = {
   appId: '1:571351197520:web:d8641dd74d55b89ec86e55',
 };
 
-const app = initializeApp(firebaseConfig);
+export const app = initializeApp(firebaseConfig);
 let db;
 try {
   db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
@@ -459,6 +459,35 @@ export function getNotebook(id) {
 export { NOTEBOOK_COLORS };
 
 // ---------- PIN ----------
+
+// ---------- Dueño ----------
+// La primera cuenta de Google que entra queda como dueña de esta Bitácora (config/owner).
+// Las reglas de Firestore solo dejan leer y escribir a esa cuenta, y nadie puede cambiar el dueño.
+
+const OWNER_DOC = () => doc(db, 'config', 'owner');
+const OWNER_KEY = 'bitacora_owner';
+
+/** 'owner' si la cuenta es la dueña (o acaba de reclamar la Bitácora), 'other' si pertenece a otra cuenta. */
+export async function checkOwner(user) {
+  if (localStorage.getItem(OWNER_KEY) === user.uid) return 'owner';
+  let snap;
+  try {
+    snap = await getDoc(OWNER_DOC());
+  } catch (err) {
+    // Con las reglas nuevas, leer el dueño de otra cuenta está prohibido
+    if (err?.code === 'permission-denied') return 'other';
+    throw err;
+  }
+  if (!snap.exists()) {
+    await setDoc(OWNER_DOC(), { uid: user.uid, email: user.email || '', claimedAt: new Date().toISOString() });
+  } else if (snap.data().uid !== user.uid) {
+    return 'other';
+  }
+  localStorage.setItem(OWNER_KEY, user.uid);
+  return 'owner';
+}
+
+export const forgetOwner = () => localStorage.removeItem(OWNER_KEY);
 
 const PIN_DOC = () => doc(db, 'config', 'userPin');
 

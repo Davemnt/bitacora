@@ -4,7 +4,10 @@ import * as store from './store.js';
 import { MAX_DOC_BYTES } from './store.js';
 import { TYPE_INFO, PUBLIC_TYPES, normalizeUrl } from './types.js';
 import { CUSTOM, entryInfo, tint, spaceDialog } from './spaces.js';
-import { refreshRefsAtCaret, linkifyRefs, isLibraryUrl, openLibrary, markLeaving } from './gospel.js';
+import {
+  refreshRefsAtCaret, linkifyRefs, linkifyUrls, isLibraryUrl, openLibrary, markLeaving, asSingleUrl, resolveLinkTarget, librarySearchUrl,
+} from './gospel.js';
+import { openReader, resumeReader } from './reader.js';
 import { toast, openMenu, confirmDialog, promptDialog, openModal } from './ui.js';
 import {
   icon, moodIcon, MOODS, esc, fmtLong, fmtTime, fmtShort, debounce, sanitizeHtml, htmlToText, countWords,
@@ -65,6 +68,7 @@ export function renderNote(view, id, { onBack } = {}) {
   current = state;
   saveLater = debounce(() => save(state), 600);
   render(view);
+  if (stored) resumeReader(current.entry);
   if (!stored) {
     const t = current.entry.type;
     const sel = t === 'list' ? '.item-input' : t === 'link' && !current.entry.url ? '[data-url]' : t === 'note' ? '.title-input' : '.rte';
@@ -123,6 +127,7 @@ function render(view) {
         </nav>
         <span class="grow"></span>
         <span class="save-state">${current.persisted ? '' : 'Borrador'}</span>
+        <button class="btn btn-ghost btn-sm read-btn" data-act="read" title="Modo lectura: la nota a pantalla completa, sin distracciones">${icon('book-open')}<span>Leer</span></button>
         ${e.type === 'private' ? `<span class="private-badge" title="Cifrada con tu código privado">${icon('lock')}Cifrada</span>` : `<button class="icon-btn ${e.favorite ? 'on-fav' : ''}" data-act="fav" aria-pressed="${e.favorite}" aria-label="Favorito" title="Favorito">${icon('star')}</button>`}
         <button class="icon-btn" data-act="more" aria-label="Más opciones">${icon('more')}</button>
       </div>
@@ -273,6 +278,14 @@ function bind() {
 
   root.querySelector('[data-act="back"]').addEventListener('click', () => current.onBack?.());
 
+  const read = () => {
+    // Se guarda antes de leer, y se lee lo último escrito aunque aún no se haya subido
+    root.querySelector('.rte')?.blur();
+    saveLater.flush();
+    openReader(e());
+  };
+  root.querySelector('[data-act="read"]').addEventListener('click', read);
+
   root.querySelector('[data-act="fav"]')?.addEventListener('click', (ev) => {
     e().favorite = !e().favorite;
     ev.currentTarget.classList.toggle('on-fav', e().favorite);
@@ -320,6 +333,7 @@ function bind() {
       e().type === 'private'
         ? { label: 'Sacar del Diario personal', icon: 'book', onSelect: makePublic }
         : { label: 'Mover al Diario personal', icon: 'lock', onSelect: makePrivate },
+      { label: 'Modo lectura', icon: 'book-open', onSelect: read },
       { label: 'Imprimir o guardar PDF', icon: 'printer', onSelect: () => printEntry(e()) },
       '-',
       { label: 'Eliminar', icon: 'trash', danger: true, onSelect: removeEntry },
@@ -521,8 +535,17 @@ function bind() {
     ev.preventDefault();
     const html = ev.clipboardData.getData('text/html');
     const text = ev.clipboardData.getData('text/plain');
+    // Pegar un enlace con texto seleccionado convierte ese texto en enlace (p. ej. «Himno 85» + enlace copiado)
+    const url = asSingleUrl(text);
+    const sel = window.getSelection();
+    if (url && sel.rangeCount && !sel.isCollapsed && sel.toString().trim() && !sel.toString().includes('\n')) {
+      document.execCommand('createLink', false, url);
+      toast('Enlace añadido', 'success');
+      return;
+    }
     const box = document.createElement('div');
     box.innerHTML = html ? sanitizeHtml(html) : esc(text).replace(/\n/g, '<br>');
+    linkifyUrls(box);
     linkifyRefs(box);
     document.execCommand('insertHTML', false, box.innerHTML);
   });
@@ -539,7 +562,17 @@ function bind() {
     if (ev.ctrlKey || ev.metaKey) return open();
     if (!window.getSelection().isCollapsed) return;
     const label = library ? `Abrir ${a.textContent.trim()} en la Biblioteca` : 'Abrir enlace';
-    openMenu(a, [{ label, icon: 'external', onSelect: open }]);
+    openMenu(a, [
+      { label, icon: 'external', onSelect: open },
+      {
+        label: 'Editar enlace',
+        icon: 'pen',
+        onSelect: async () => {
+          await editLink(a, rte);
+          rte.dispatchEvent(new Event('input'));
+        },
+      },
+    ]);
   });
 
   const toolbar = root.querySelector('.toolbar');
@@ -645,20 +678,94 @@ async function runCommand(cmd, rte) {
       break;
     case 'link': {
       const sel = window.getSelection();
-      const range = sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
-      const text = sel.toString();
-      const url = await promptDialog({ title: 'Insertar enlace', label: 'Dirección web', placeholder: 'https://', value: /^https?:/.test(text) ? text : '' });
-      if (!url) return;
-      const href = /^(https?:|mailto:)/i.test(url) ? url : `https://${url}`;
+      const range = sel.rangeCount && rte.contains(sel.anchorNode) ? sel.getRangeAt(0).cloneRange() : null;
+      const existing = range && (range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement)?.closest('a[href]');
+      if (existing && rte.contains(existing)) return editLink(existing, rte);
+      const text = range ? range.toString().trim() : '';
+      const res = await linkDialog({ text: asSingleUrl(text) ? '' : text, href: asSingleUrl(text) || '' });
+      if (!res) return;
       rte.focus();
       if (range) {
         sel.removeAllRanges();
         sel.addRange(range);
       }
-      if (range && !range.collapsed) document.execCommand('createLink', false, href);
-      else document.execCommand('insertHTML', false, `<a href="${esc(href)}">${esc(url)}</a>&nbsp;`);
+      const html = `<a href="${esc(res.href)}">${esc(res.text)}</a>`;
+      document.execCommand('insertHTML', false, range && !range.collapsed ? html : `${html}&nbsp;`);
       break;
     }
+  }
+}
+
+/**
+ * Diálogo para vincular: escrituras, himnos, discursos, citas de líderes o cualquier página.
+ * Resuelve con { text, href }, con { remove: true } (al editar) o con nada si se cancela.
+ */
+function linkDialog({ text = '', href = '', editing = false } = {}) {
+  return openModal({
+    title: editing ? 'Editar enlace' : 'Vincular',
+    size: 'sm',
+    render(body, close) {
+      body.innerHTML = `
+        <form class="form link-form">
+          <label class="field"><span>Texto que se verá</span>
+            <input class="input" name="text" value="${esc(text)}" placeholder="Ej.: Himno 85, «Qué firmes cimientos»" autocomplete="off" ${text ? '' : 'autofocus'} />
+          </label>
+          <label class="field"><span>Enlace o referencia</span>
+            <input class="input" name="href" value="${esc(href)}" placeholder="Alma 32:21, https://… o un tema" autocomplete="off" inputmode="url" ${text ? 'autofocus' : ''} />
+          </label>
+          <p class="link-hint" data-hint></p>
+          <div class="link-help">
+            ${icon('library')}
+            <p>Para un <b>himno</b>, un <b>discurso de la Conferencia</b> o la <b>cita de un líder</b>: búscalo en la Biblioteca del Evangelio, toca <b>Compartir → Copiar enlace</b> y pégalo arriba.</p>
+            <button type="button" class="btn btn-ghost btn-sm" data-search>${icon('search')}Buscar en la Biblioteca</button>
+          </div>
+          <div class="modal-actions">
+            ${editing ? `<button type="button" class="btn btn-ghost link-remove" data-remove>${icon('trash')}Quitar enlace</button><span class="grow"></span>` : ''}
+            <button type="button" class="btn btn-ghost" data-no>Cancelar</button>
+            <button class="btn btn-primary">${editing ? 'Guardar' : 'Vincular'}</button>
+          </div>
+        </form>`;
+      const form = body.querySelector('form');
+      const hint = body.querySelector('[data-hint]');
+      const update = () => {
+        const t = resolveLinkTarget(form.href.value);
+        hint.className = 'link-hint' + (t ? ` is-${t.kind}` : '');
+        hint.innerHTML = !t
+          ? ''
+          : t.kind === 'ref'
+            ? `${icon('scroll')}<span>Escritura: <b>${esc(t.label)}</b></span>`
+            : t.kind === 'search'
+              ? `${icon('search')}<span>Se vinculará a la búsqueda de <b>«${esc(t.label)}»</b> en la Biblioteca</span>`
+              : isLibraryUrl(t.url)
+                ? `${icon('library')}<span>Enlace de la Biblioteca del Evangelio</span>`
+                : `${icon('globe')}<span>Página web</span>`;
+      };
+      form.href.addEventListener('input', update);
+      update();
+      body.querySelector('[data-no]').onclick = () => close(null);
+      body.querySelector('[data-remove]')?.addEventListener('click', () => close({ remove: true }));
+      body.querySelector('[data-search]').onclick = () => {
+        const q = (form.href.value.trim() && !asSingleUrl(form.href.value) ? form.href.value : form.text.value).trim();
+        markLeaving();
+        window.open(q ? librarySearchUrl(q) : 'https://www.churchofjesuschrist.org/study?lang=spa', '_blank', 'noopener');
+      };
+      form.onsubmit = (ev) => {
+        ev.preventDefault();
+        const t = resolveLinkTarget(form.href.value);
+        if (!t) return form.href.focus();
+        close({ href: t.url, text: form.text.value.trim() || t.label || form.href.value.trim() });
+      };
+    },
+  });
+}
+
+async function editLink(a, rte) {
+  const res = await linkDialog({ text: a.textContent, href: a.getAttribute('href'), editing: true });
+  if (!res || !rte.isConnected) return;
+  if (res.remove) a.replaceWith(...a.childNodes);
+  else {
+    a.setAttribute('href', res.href);
+    if (res.text !== a.textContent) a.textContent = res.text;
   }
 }
 

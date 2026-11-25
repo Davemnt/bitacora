@@ -3,6 +3,7 @@
 import * as store from './store.js';
 import { verifyPin, savePin, getAutolock, setAutolock, getHideLock, setHideLock } from './lock.js';
 import { openModal, toast, confirmDialog, promptDialog, openMenu } from './ui.js';
+import { currentUser, signOut } from './auth.js';
 import { TYPE_INFO } from './types.js';
 import { icon, esc, downloadFile, dateKey, fmtLong, htmlToText } from './util.js';
 
@@ -48,6 +49,10 @@ export function openSettings() {
         <section class="set-section">
           <h3>Seguridad</h3>
           <div class="set-row">
+            <div><strong>Cuenta de Google</strong><p class="muted">${esc(currentUser()?.email || 'Sin cuenta')} · solo esta cuenta puede ver tus notas.</p></div>
+            <button class="btn btn-ghost btn-sm" data-sign-out>Cerrar sesión</button>
+          </div>
+          <div class="set-row">
             <div><strong>PIN de acceso</strong><p class="muted">Se usa para desbloquear el diario en todos tus dispositivos.</p></div>
             <button class="btn btn-ghost btn-sm" data-change-pin>Cambiar PIN</button>
           </div>
@@ -62,7 +67,7 @@ export function openSettings() {
           <div class="set-row">
             <div><strong>Al salir de la app</strong><p class="muted">Al bloquear el teléfono o cambiar de app o pestaña. Al cerrar el navegador siempre se bloquea.</p></div>
             <select class="select select-sm" data-hide-lock>
-              ${[[0, 'Bloquear al instante'], [1, 'Tras 1 minuto'], [5, 'Tras 5 minutos'], [-1, 'No bloquear']]
+              ${[[-1, 'No bloquear'], [1, 'Tras 1 minuto'], [5, 'Tras 5 minutos'], [0, 'Bloquear al instante']]
                 .map(([v, l]) => `<option value="${v}" ${hideLock === v ? 'selected' : ''}>${l}</option>`)
                 .join('')}
             </select>
@@ -125,6 +130,16 @@ export function openSettings() {
           });
         } else if ('changePin' in t.dataset) {
           changePinDialog();
+        } else if ('signOut' in t.dataset) {
+          const ok = await confirmDialog({
+            title: 'Cerrar sesión',
+            message: 'En este dispositivo tendrás que volver a entrar con Google. Tus notas no se borran.',
+            confirmText: 'Cerrar sesión',
+          });
+          if (ok) {
+            window.dispatchEvent(new Event('bitacora:flush'));
+            signOut();
+          }
         } else if ('addNb' in t.dataset) {
           await newSubject();
         } else if (t.dataset.nbRename) {

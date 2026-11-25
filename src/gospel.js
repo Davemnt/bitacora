@@ -206,6 +206,51 @@ export function linkifyRefs(root) {
   }
 }
 
+const URL_RE = /\bhttps?:\/\/[^\s<>"«»]+[^\s<>"«».,;:!?)\]]/gi;
+
+/** Convierte en enlaces las direcciones web sueltas de los nodos de texto de `root`. */
+export function linkifyUrls(root) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode: (n) => (n.parentElement?.closest('a') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+  });
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  for (const node of nodes) {
+    const text = node.textContent;
+    const frag = document.createDocumentFragment();
+    let last = 0;
+    for (const m of text.matchAll(URL_RE)) {
+      frag.append(text.slice(last, m.index), makeLink(m[0], m[0]));
+      last = m.index + m[0].length;
+    }
+    if (!last) continue;
+    frag.append(text.slice(last));
+    node.replaceWith(frag);
+  }
+}
+
+/** Una sola dirección web (lo que se copia con «Compartir → Copiar enlace»). */
+export const asSingleUrl = (text) => {
+  const t = (text || '').trim();
+  return /^https?:\/\/\S+$/i.test(t) ? t : null;
+};
+
+export const librarySearchUrl = searchUrl;
+
+/**
+ * Qué enlace sale de lo escrito en el campo «Enlace»: una dirección, una referencia de escritura
+ * («Alma 32:21») o, si no es ninguna de las dos, una búsqueda en la Biblioteca.
+ */
+export function resolveLinkTarget(text) {
+  const t = (text || '').trim();
+  if (!t) return null;
+  if (/^(https?:|mailto:)/i.test(t)) return { kind: 'url', url: t };
+  if (/^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(t)) return { kind: 'url', url: `https://${t}` };
+  const ref = parseReference(t);
+  if (ref) return { kind: 'ref', url: ref.url, label: ref.label };
+  return { kind: 'search', url: searchUrl(t), label: t };
+}
+
 export const isLibraryUrl = (url) => url.startsWith(`${SITE}/`);
 const isRefLink = (a) => a.href.startsWith(`${SITE}/study/scriptures/`) && STARTS_WITH_BOOK.test(a.textContent);
 
@@ -304,7 +349,7 @@ export function bindExternalLinks() {
     'click',
     (e) => {
       const a = e.target.closest('a[href]');
-      if (!a || a.closest('.rte') || !/^https?:/i.test(a.getAttribute('href') || '')) return;
+      if (!a || a.closest('.rte, .reader') || !/^https?:/i.test(a.getAttribute('href') || '')) return;
       if (isLibraryUrl(a.href) && isAndroid() && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
         e.preventDefault();
         openLibrary(a.href);
@@ -380,7 +425,7 @@ export function renderGospel(view) {
         </div>
       </section>
 
-      <p class="gospel-tip">${icon('idea')}<span>En tus notas, escribe una referencia como <b>Juan 3:16</b> seguida de un espacio y se convertirá en un enlace al versículo.</span></p>
+      <p class="gospel-tip">${icon('idea')}<span>En tus notas, escribe una referencia como <b>Juan 3:16</b> seguida de un espacio y se convertirá en un enlace al versículo. Para un himno, un discurso o la cita de un líder, usa el botón de enlace del editor y pega el enlace que copias en la app con <b>Compartir → Copiar enlace</b>.</span></p>
     </div>`;
 
   if (hadFocus) {

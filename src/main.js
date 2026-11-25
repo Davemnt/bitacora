@@ -1,8 +1,10 @@
 // Arranque, navegación por rutas (#/…) y barra lateral.
 
 import * as store from './store.js';
-import { showLock, isUnlocked, lockSession, markActive, getAutolock, getHideLock } from './lock.js';
+import { showLock, isUnlocked, hasSession, lockSession, markActive, getAutolock, getHideLock } from './lock.js';
 import { createDraft, renderNote, leaveNote, isEditing } from './editor.js';
+import { closeReader } from './reader.js';
+import { ensureSignedIn } from './auth.js';
 import { VIEWS, setLayout } from './views.js';
 import { TYPE_INFO, SPACES, PUBLIC_TYPES, normalizeUrl } from './types.js';
 import { openSettings, newSubject, editSubjectMenu, applyTheme, getThemePref, setThemePref } from './settings.js';
@@ -51,6 +53,7 @@ function onRouteChange() {
   route = parseRoute();
   inAppNavigations++;
   if (route.name !== 'private') pendingDiary = null;
+  closeReader({ fromHistory: true });
   if (prev.name === 'n' && !(route.name === 'n' && route.parts[1] === prev.parts[1])) leaveNote();
   if (prev.name !== route.name || prev.parts[1] !== route.parts[1]) ctx.limit = 60;
   closeSidebar();
@@ -452,6 +455,7 @@ function lockPrivateNow() {
 }
 
 async function lockNow() {
+  closeReader({ fromHistory: true });
   leaveNote();
   store.lockPrivate();
   closeSidebar();
@@ -487,6 +491,8 @@ function watchActivity() {
     // Al volver de leer en la Biblioteca la sesión sigue abierta: ese rato no cuenta como inactividad
     if (leftOnPurpose) return markActive();
     const wait = getHideLock();
+    // «No bloquear»: el rato fuera (otra pestaña, navegador minimizado) tampoco cuenta como inactividad
+    if (wait < 0 && appOpen && hasSession()) return markActive();
     if (appOpen && wait > 0 && hiddenAt && Date.now() - hiddenAt >= wait * 60000) return lockNow();
     check();
   });
@@ -519,7 +525,12 @@ async function boot() {
   bindEvents();
   watchActivity();
 
-  const unlocked = isUnlocked();
+  // Primero la cuenta de Google (una vez por dispositivo); sin ella Firestore no deja leer nada
+  await ensureSignedIn();
+
+  // Si el sistema descartó la pestaña mientras estaba en segundo plano (pasa en el móvil), al volver
+  // se recarga: con «No bloquear» la sesión sigue abierta en lugar de pedir el PIN otra vez
+  const unlocked = isUnlocked() || (document.wasDiscarded && getHideLock() < 0 && hasSession());
   delete document.documentElement.dataset.boot;
   if (unlocked) {
     $('lock').hidden = true;

@@ -73,9 +73,16 @@ export function setAutolock(min) {
   localStorage.setItem(AUTOLOCK_KEY, String(min));
 }
 
+// Antes, por defecto, se bloqueaba al instante al cambiar de pestaña o minimizar. Ahora el valor por
+// defecto es «No bloquear» (sigue contando el bloqueo por inactividad), y se pasa una vez el valor viejo.
+const HIDE_LOCK_V2 = 'bitacora_hideLock_v2';
 export function getHideLock() {
+  if (!localStorage.getItem(HIDE_LOCK_V2)) {
+    if (localStorage.getItem(HIDE_LOCK_KEY) === '0') localStorage.setItem(HIDE_LOCK_KEY, '-1');
+    localStorage.setItem(HIDE_LOCK_V2, '1');
+  }
   const v = localStorage.getItem(HIDE_LOCK_KEY);
-  return v === null ? 0 : Number(v);
+  return v === null ? -1 : Number(v);
 }
 export function setHideLock(min) {
   localStorage.setItem(HIDE_LOCK_KEY, String(min));
@@ -90,6 +97,9 @@ export function isUnlocked() {
   const last = Number(localStorage.getItem(LAST_ACTIVE_KEY) || 0);
   return !(mins && last && Date.now() - last > mins * 60000);
 }
+
+/** Hay una sesión desbloqueada en esta pestaña (sin mirar la inactividad). */
+export const hasSession = () => sessionStorage.getItem(UNLOCK_KEY) === '1';
 
 export function markActive() {
   localStorage.setItem(LAST_ACTIVE_KEY, String(Date.now()));
