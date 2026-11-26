@@ -17,15 +17,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js';
 import { dateKey, htmlToText, plainToHtml, countWords, uid, esc } from './util.js';
 import * as vault from './vault.js';
-
-const firebaseConfig = {
-  apiKey: 'AIzaSyBURDTLh6yjCaRg6V2PhudIuOTg7OZE87k',
-  authDomain: 'diario-estudio.firebaseapp.com',
-  projectId: 'diario-estudio',
-  storageBucket: 'diario-estudio.firebasestorage.app',
-  messagingSenderId: '571351197520',
-  appId: '1:571351197520:web:d8641dd74d55b89ec86e55',
-};
+import { firebaseConfig } from './config.js';
 
 export const app = initializeApp(firebaseConfig);
 let db;

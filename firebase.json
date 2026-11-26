@@ -8,6 +8,7 @@
       "firebase.json",
       "firestore.rules",
       "README.md",
+      "INSTALAR.md",
       "**/.*",
       "**/node_modules/**"
     ],
