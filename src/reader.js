@@ -1,10 +1,11 @@
 // Modo lectura: la nota a pantalla completa, sin distracciones, para leerla en voz alta (un discurso, una clase).
 // Los enlaces se abren fuera y, al volver, la lectura sigue en el mismo punto con el enlace señalado.
 
-import { TYPE_INFO } from './types.js';
 import { isLibraryUrl, openLibrary, markLeaving } from './gospel.js';
 import { markActive } from './lock.js';
-import { icon, esc, fmtLong, sanitizeHtml } from './util.js';
+import { getNotebook } from './store.js';
+import { entryInfo } from './spaces.js';
+import { icon, esc, sanitizeHtml } from './util.js';
 
 const SIZES = [17, 19, 21, 24, 28, 32];
 const SIZE_KEY = 'bitacora_readerSize';
@@ -43,6 +44,27 @@ function getTheme() {
 
 export const isReading = () => !!open;
 
+/** Dónde está la nota: su categoría propia, materia o grupo; si no, su espacio («Ideas», «Reuniones»…). */
+function placeOf(entry) {
+  if (entry.type !== 'private' && entry.category) {
+    const nb = getNotebook(entry.category);
+    if (nb?.name) return nb.name;
+  }
+  return entryInfo(entry).spaceLabel;
+}
+
+/** «Domingo 30 de noviembre» (con el año solo si no es el actual). */
+function dayLabel(entry) {
+  const key = entry.date || entry.createdAt?.slice(0, 10);
+  if (!key) return '';
+  const d = new Date(`${key}T12:00`);
+  if (Number.isNaN(d.getTime())) return '';
+  const opts = { weekday: 'long', day: 'numeric', month: 'long' };
+  if (d.getFullYear() !== new Date().getFullYear()) opts.year = 'numeric';
+  const s = d.toLocaleDateString('es', opts).replace(',', '');
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
 /** Si la página se recargó mientras se leía esta nota, vuelve a abrir la lectura donde iba. */
 export function resumeReader(entry) {
   if (open || !entry) return;
@@ -57,8 +79,7 @@ export function openReader(entry, { y = 0, instant = false } = {}) {
   if (open) return;
   let sizeIdx = Math.min(SIZES.length - 1, Math.max(0, readNum(SIZE_KEY, 2)));
   let theme = getTheme();
-  const info = TYPE_INFO[entry.type];
-  const meta = [info?.label, entry.date ? fmtLong(entry.date) : ''].filter(Boolean).join(' · ');
+  const meta = [placeOf(entry), dayLabel(entry)].filter(Boolean).join(' · ');
   const items = entry.items?.filter((i) => i.text.trim()) || [];
 
   const el = document.createElement('div');
@@ -206,6 +227,7 @@ export function openReader(entry, { y = 0, instant = false } = {}) {
     a.classList.remove('reader-here');
     void a.offsetWidth;
     a.classList.add('reader-here');
+    say('Sigues donde ibas');
     // Si quedó tapado por la barra o fuera de la pantalla, se acerca al centro
     const r = a.getBoundingClientRect();
     if (r.top < bar.offsetHeight + 12 || r.bottom > window.innerHeight - 24) {

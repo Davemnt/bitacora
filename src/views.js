@@ -342,7 +342,7 @@ function widget(title, iconName, body, action = '') {
 
 /** Calendario del mes: marca los días con entradas de diario. */
 /** Día al que pertenece una entrada: su fecha si la tiene (diario, reuniones); si no, el día en que se creó. */
-const DATED = ['journal', 'private', 'meeting'];
+const DATED = ['journal', 'private', 'meeting', 'custom'];
 export const dayOf = (e) => (DATED.includes(e.type) ? e.date : dateKey(new Date(e.createdAt)));
 
 /** Notas agrupadas por día (lo privado solo cuenta, nunca se lista fuera del Diario personal). */
