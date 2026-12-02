@@ -58,7 +58,7 @@ function typeIconOf(e) {
   return `<span class="type-ic" ${tint(i.color)} title="${esc(i.label)}">${icon(i.icon)}</span>`;
 }
 
-function headingOf(e) {
+export function headingOf(e) {
   if (e.title) return e.title;
   if (e.type === 'link') return domainOf(e.url) || 'Enlace sin título';
   if (e.type === 'journal' || e.type === 'private') return fmtLong(e.date);
@@ -407,8 +407,66 @@ function activityCal(byDay, month, selected) {
     </div>`;
 }
 
+/**
+ * Mapa de calor de los últimos seis meses: una columna por semana (de lunes a domingo), más intenso cuantas
+ * más notas. Cada día se puede tocar, como en el calendario.
+ */
+function heatmap(byDay, selected, weeks = 26) {
+  const today = new Date();
+  today.setHours(12, 0, 0, 0);
+  const monday = new Date(today);
+  monday.setDate(today.getDate() - ((today.getDay() + 6) % 7));
+  const start = new Date(monday);
+  start.setDate(monday.getDate() - (weeks - 1) * 7);
+  const todayKey = dateKey(today);
+  const cells = [];
+  const months = [];
+  let total = 0;
+  let activeDays = 0;
+  for (let w = 0; w < weeks; w++) {
+    for (let d = 0; d < 7; d++) {
+      const date = new Date(start);
+      date.setDate(start.getDate() + w * 7 + d);
+      const key = dateKey(date);
+      if (d === 0 && (w === 0 || date.getDate() <= 7)) months.push(`<span style="grid-column:${w + 1}">${MONTH_SHORT[date.getMonth()]}</span>`);
+      if (key > todayKey) {
+        cells.push('<span class="heat-cell future"></span>');
+        continue;
+      }
+      const n = (byDay.get(key) || []).length;
+      total += n;
+      if (n) activeDays++;
+      const level = n >= 4 ? 3 : n >= 2 ? 2 : n ? 1 : 0;
+      const tip = `<b>${esc(fmtShort(key))}</b><br>${n ? `${n} ${n === 1 ? 'nota' : 'notas'}` : 'Sin notas'}`;
+      cells.push(`<button class="heat-cell ${level ? 'lvl' + level : ''} ${key === selected ? 'sel' : ''} ${key === todayKey ? 'today' : ''}" data-hday="${key}" data-tip="${tip}" aria-label="${esc(fmtLong(key))}, ${n} ${n === 1 ? 'nota' : 'notas'}"></button>`);
+    }
+  }
+  return `
+    <div class="heat" style="--weeks:${weeks}">
+      <div class="heat-months">${months.join('')}</div>
+      <div class="heat-grid">${cells.join('')}</div>
+      <p class="act-summary">${total} ${total === 1 ? 'nota' : 'notas'} en ${activeDays} ${activeDays === 1 ? 'día' : 'días'} · <span>últimos 6 meses</span>
+        <span class="heat-legend" aria-hidden="true">Menos<i></i><i class="lvl1"></i><i class="lvl2"></i><i class="lvl3"></i>Más</span></p>
+    </div>`;
+}
+
+const MONTH_SHORT = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+
+/** Etiquetas más usadas, para filtrar Inicio por una de ellas. */
+function tagFilter(entries, active) {
+  const counts = new Map();
+  entries.forEach((e) => (e.tags || []).forEach((t) => counts.set(t, (counts.get(t) || 0) + 1)));
+  const top = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 12);
+  if (active && !counts.has(active)) top.unshift([active, 0]);
+  if (!top.length) return '';
+  return `
+    <div class="home-tags" role="group" aria-label="Filtrar por etiqueta">
+      ${top.map(([t, n]) => `<button class="tag-pill ${t === active ? 'active' : ''}" data-htag="${esc(t)}" aria-pressed="${t === active}">#${esc(t)} <span class="muted">${n}</span></button>`).join('')}
+    </div>`;
+}
+
 /** Sección central filtrada por el día elegido en el calendario. */
-function daySection(byDay, day) {
+function daySection(byDay, day, tag) {
   const list = byDay.get(day) || [];
   const shown = list.filter((e) => e.type !== 'private').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const hidden = list.length - shown.length;
@@ -425,6 +483,7 @@ function daySection(byDay, day) {
           <h2>${icon('calendar')}<span>${esc(capitalize(fmtLong(day)))}</span></h2>
           ${step('chevron-right', next, 'Día siguiente con notas')}
         </div>
+        ${tag ? `<span class="tag-pill active">#${esc(tag)}</span>` : ''}
         <button class="btn btn-ghost btn-sm" data-hclear>${icon('layers')}Ver todas</button>
       </div>
       <p class="day-count">${list.length ? `${list.length} ${list.length === 1 ? 'nota' : 'notas'}` : 'Sin notas'}</p>
@@ -501,12 +560,15 @@ export function renderHome(view, route, ctx) {
   const today = dateKey();
   // El calendario marca también los días del Diario personal (solo fechas, nunca títulos ni texto)
   const privateEntries = store.getState().privateEntries;
-  const byDay = notesByDay(entries, privateEntries);
+  // Con una etiqueta elegida, el calendario y las listas muestran solo esas notas (lo privado no tiene etiquetas)
+  const tag = ctx.homeTag;
+  const tagged = tag ? entries.filter((e) => (e.tags || []).includes(tag)) : entries;
+  const byDay = notesByDay(tagged, tag ? [] : privateEntries);
   const journal = entries.filter((e) => e.type === 'journal').concat(privateEntries);
   const todays = entries.filter((e) => e.type === 'journal' && e.date === today);
   const privateToday = privateEntries.filter((e) => e.date === today).length;
   const pinned = entries.filter((e) => e.pinned);
-  const recent = entries.slice(0, ctx.limit > 60 ? ctx.limit : 15);
+  const recent = tagged.slice(0, ctx.limit > 60 ? ctx.limit : 15);
   const toRead = entries.filter((e) => e.type === 'link' && !e.read).slice(0, 5);
   const followPending = openItems(entries.filter((e) => e.type === 'meeting'));
   const openLists = entries.filter((e) => e.type === 'list' && !e.pinned && e.items.some((i) => !i.done)).slice(0, 3);
@@ -543,11 +605,14 @@ export function renderHome(view, route, ctx) {
             <button class="quick-btn quick-add" data-action="new-space">${icon('plus')}<span>Categoría</span></button>
           </div>
 
-          ${ctx.homeDay ? daySection(byDay, ctx.homeDay) : `
+          ${ctx.homeDay ? daySection(byDay, ctx.homeDay, tag) : `
           <section class="home-sec">
-            <div class="sec-head"><h2>${icon('history')}Reciente</h2>${layoutToggle()}</div>
-            ${!ready ? loading() : recent.length ? rows(recent) : empty('layers', 'Todo empieza aquí', 'Escribe una idea arriba o crea tu primera nota.')}
-            ${entries.length > recent.length ? '<div class="more-wrap"><button class="btn btn-ghost btn-sm" data-more>Mostrar más</button></div>' : ''}
+            <div class="sec-head">
+              <h2>${tag ? `${icon('tag')}<span>#${esc(tag)}</span>` : `${icon('history')}Reciente`}</h2>
+              ${tag ? `<button class="btn btn-ghost btn-sm" data-htag="${esc(tag)}">${icon('x')}Quitar filtro</button>` : layoutToggle()}
+            </div>
+            ${!ready ? loading() : recent.length ? rows(recent) : tag ? empty('tag', 'Sin notas con esta etiqueta', '') : empty('layers', 'Todo empieza aquí', 'Escribe una idea arriba o crea tu primera nota.')}
+            ${tagged.length > recent.length ? '<div class="more-wrap"><button class="btn btn-ghost btn-sm" data-more>Mostrar más</button></div>' : ''}
           </section>`}
         </div>
 
@@ -562,7 +627,8 @@ export function renderHome(view, route, ctx) {
               : `<button class="today-cta" data-new="journal">${icon('pen')}<span><b>¿Qué tal tu día?</b><small>Aún no has escrito hoy.</small></span>${icon('chevron-right')}</button>`,
             '<a class="link-btn" href="#/private">Ver diario</a>',
           )}
-          ${widget('Calendario', 'calendar', activityCal(byDay, ctx.homeMonth || firstOfMonthDate(new Date()), ctx.homeDay))}
+          ${widget('Calendario', 'calendar', `${tagFilter(entries, tag)}${activityCal(byDay, ctx.homeMonth || firstOfMonthDate(new Date()), ctx.homeDay)}`)}
+          ${widget('Actividad', 'flame', heatmap(byDay, ctx.homeDay))}
           ${followPending.length ? widget('Seguimiento', 'check-square', followUp(followPending.slice(0, 6)), `<a class="link-btn" href="#/meetings">${followPending.length > 6 ? `Ver los ${followPending.length}` : 'Reuniones'}</a>`) : ''}
           ${pinned.length ? widget('Fijado', 'pin', `<div class="rows rows-compact">${pinned.map((e) => row(e)).join('')}</div>`) : ''}
           ${openLists.length ? widget('Listas en curso', 'checklist', `<div class="widget-cards">${openLists.map((e) => card(e)).join('')}</div>`, '<a class="link-btn" href="#/lists">Ver todas</a>') : ''}

@@ -1,7 +1,7 @@
 // Modo lectura: la nota a pantalla completa, sin distracciones, para leerla en voz alta (un discurso, una clase).
 // Los enlaces se abren fuera y, al volver, la lectura sigue en el mismo punto con el enlace señalado.
 
-import { isLibraryUrl, openLibrary, markLeaving } from './gospel.js';
+import { isLibraryUrl, openLibrary, markLeaving, urlLabel } from './gospel.js';
 import { markActive } from './lock.js';
 import { getNotebook } from './store.js';
 import { entryInfo } from './spaces.js';
@@ -111,6 +111,11 @@ export function openReader(entry, { y = 0, instant = false } = {}) {
     <p class="reader-toast" role="status" aria-live="polite"></p>`;
   document.body.appendChild(el);
   document.documentElement.classList.add('reading');
+  // Las direcciones pegadas tal cual se leen con un nombre: «Conferencia General, octubre de 2014»
+  el.querySelectorAll('.reader-prose a[href^="http"]').forEach((a) => {
+    const t = a.textContent.trim();
+    if (/^https?:\/\//i.test(t) && !/\s/.test(t)) a.textContent = urlLabel(a.href);
+  });
 
   const scroller = el.querySelector('.reader-scroll');
   const bar = el.querySelector('.reader-bar');
@@ -201,6 +206,13 @@ export function openReader(entry, { y = 0, instant = false } = {}) {
     const a = ev.target.closest('a[href]');
     if (a && el.contains(a)) {
       ev.preventDefault();
+      const note = a.getAttribute('href');
+      if (note.startsWith('#/n/')) {
+        // Otra nota: se cierra la lectura y se va a ella (Atrás vuelve a esta)
+        closeReader({ fromHistory: true });
+        location.hash = note;
+        return;
+      }
       remember();
       el.querySelectorAll('.reader-here').forEach((x) => x.classList.remove('reader-here'));
       awayLink = a;

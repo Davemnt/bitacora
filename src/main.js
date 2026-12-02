@@ -24,6 +24,7 @@ const ctx = {
   calDay: dateKey(),
   homeMonth: firstOfMonth(new Date()), // calendario de Inicio
   homeDay: null, // día elegido en el calendario de Inicio; null = todas las notas
+  homeTag: null, // etiqueta elegida en Inicio; null = todas
 };
 let route = parseRoute();
 let booted = false;
@@ -289,6 +290,10 @@ function bindEvents() {
       ctx.calDay = d.goday;
       ctx.calMonth = firstOfMonth(new Date(d.goday + 'T12:00'));
       return go('#/journal?modo=calendario');
+    }
+    if (d.htag !== undefined) {
+      ctx.homeTag = ctx.homeTag === d.htag ? null : d.htag;
+      return selectHomeDay(ctx.homeDay);
     }
     if (d.hday) return selectHomeDay(ctx.homeDay === d.hday ? null : d.hday); // tocar de nuevo el día lo quita
     if (d.hstep) return selectHomeDay(d.hstep);

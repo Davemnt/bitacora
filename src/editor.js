@@ -6,12 +6,14 @@ import { TYPE_INFO, PUBLIC_TYPES, normalizeUrl } from './types.js';
 import { CUSTOM, entryInfo, tint, spaceDialog } from './spaces.js';
 import {
   refreshRefsAtCaret, linkifyRefs, linkifyUrls, isLibraryUrl, openLibrary, markLeaving, asSingleUrl, resolveLinkTarget, librarySearchUrl,
+  urlLabel,
 } from './gospel.js';
+import { headingOf } from './views.js';
 import { openReader, resumeReader } from './reader.js';
 import { toast, openMenu, confirmDialog, promptDialog, openModal } from './ui.js';
 import {
   icon, moodIcon, MOODS, esc, fmtLong, fmtTime, fmtShort, debounce, sanitizeHtml, htmlToText, countWords,
-  compressImage, fileToDataUrl, dataUrlBytes, formatBytes, uid,
+  compressImage, fileToDataUrl, dataUrlBytes, formatBytes, uid, fold,
 } from './util.js';
 
 const PLACEHOLDERS = {
@@ -520,6 +522,7 @@ function bind() {
   syncEmpty();
   rte.addEventListener('input', (ev) => {
     markdownShortcuts(ev, rte);
+    if (ev.inputType === 'insertText' && ev.data?.endsWith('[')) linkNoteAtCaret(rte);
     // Mientras el teclado del móvil compone una palabra no se toca el texto; se hace al terminarla
     if (!ev.isComposing) refreshRefsAtCaret(rte);
     e().html = sanitizeHtml(rte.innerHTML);
@@ -552,6 +555,27 @@ function bind() {
   rte.addEventListener('click', (ev) => {
     const a = ev.target.closest('a[href]');
     if (!a) return;
+    const noteId = noteIdOf(a);
+    if (noteId) {
+      ev.preventDefault();
+      const go = () => (location.hash = `#/n/${noteId}`);
+      if (ev.ctrlKey || ev.metaKey) return go();
+      if (!window.getSelection().isCollapsed) return;
+      const target = store.getEntry(noteId);
+      return openMenu(a, [
+        target
+          ? { label: `Abrir «${headingOf(target)}»`, icon: 'file', onSelect: go }
+          : { label: 'La nota ya no existe', icon: 'file', onSelect: () => {} },
+        {
+          label: 'Quitar enlace',
+          icon: 'trash',
+          onSelect: () => {
+            a.replaceWith(...a.childNodes);
+            rte.dispatchEvent(new Event('input'));
+          },
+        },
+      ]);
+    }
     const library = isLibraryUrl(a.href);
     const open = () => {
       if (library) return openLibrary(a.href);
@@ -561,7 +585,7 @@ function bind() {
     // Ctrl+clic abre directamente; un toque normal deja el cursor para editar y ofrece abrirlo
     if (ev.ctrlKey || ev.metaKey) return open();
     if (!window.getSelection().isCollapsed) return;
-    const label = library ? `Abrir ${a.textContent.trim()} en la Biblioteca` : 'Abrir enlace';
+    const label = library ? `Abrir ${a.textContent.trim()} en la Biblioteca` : `Abrir ${urlLabel(a.href).split(' › ')[0]}`;
     openMenu(a, [
       { label, icon: 'external', onSelect: open },
       {
@@ -716,7 +740,7 @@ function linkDialog({ text = '', href = '', editing = false } = {}) {
           <p class="link-hint" data-hint></p>
           <div class="link-help">
             ${icon('library')}
-            <p>Para un <b>himno</b>, un <b>discurso de la Conferencia</b> o la <b>cita de un líder</b>: búscalo en la Biblioteca del Evangelio, toca <b>Compartir → Copiar enlace</b> y pégalo arriba.</p>
+            <p>Para un <b>discurso de la Conferencia</b> o la <b>cita de un líder</b>: búscalo en la Biblioteca del Evangelio, toca <b>Compartir → Copiar enlace</b> y pégalo arriba. Los himnos se vinculan solos: «Himno 85». Para vincular <b>otra nota</b>, escribe <b>[[</b> en el texto.</p>
             <button type="button" class="btn btn-ghost btn-sm" data-search>${icon('search')}Buscar en la Biblioteca</button>
           </div>
           <div class="modal-actions">
@@ -734,11 +758,13 @@ function linkDialog({ text = '', href = '', editing = false } = {}) {
           ? ''
           : t.kind === 'ref'
             ? `${icon('scroll')}<span>Escritura: <b>${esc(t.label)}</b></span>`
+            : t.kind === 'hymn'
+              ? `${icon('music')}<span><b>${esc(t.label)}</b></span>`
             : t.kind === 'search'
               ? `${icon('search')}<span>Se vinculará a la búsqueda de <b>«${esc(t.label)}»</b> en la Biblioteca</span>`
               : isLibraryUrl(t.url)
-                ? `${icon('library')}<span>Enlace de la Biblioteca del Evangelio</span>`
-                : `${icon('globe')}<span>Página web</span>`;
+                ? `${icon('library')}<span>Biblioteca del Evangelio: <b>${esc(t.label || '')}</b></span>`
+                : `${icon('globe')}<span>Página web${t.label ? `: <b>${esc(t.label)}</b>` : ''}</span>`;
       };
       form.href.addEventListener('input', update);
       update();
@@ -759,7 +785,106 @@ function linkDialog({ text = '', href = '', editing = false } = {}) {
   });
 }
 
+// ---------- Enlaces entre notas ----------
+
+const noteIdOf = (a) => /^#\/n\/([\w-]+)$/.exec(a.getAttribute('href') || '')?.[1] || null;
+
+/** Al escribir «[[» se abre la lista de notas; la elegida reemplaza los corchetes por un enlace con su título. */
+async function linkNoteAtCaret(rte) {
+  const sel = window.getSelection();
+  if (!sel.rangeCount || !sel.isCollapsed) return;
+  const node = sel.anchorNode;
+  const offset = sel.anchorOffset;
+  if (node?.nodeType !== Node.TEXT_NODE || offset < 2 || node.textContent.slice(offset - 2, offset) !== '[[') return;
+  if (node.parentElement.closest('a')) return;
+  const range = document.createRange();
+  range.setStart(node, offset - 2);
+  range.setEnd(node, offset);
+  const picked = await pickNote();
+  if (!rte.isConnected) return;
+  rte.focus();
+  const intact = range.startContainer.isConnected && range.toString() === '[[';
+  if (!picked || !intact) {
+    if (intact) {
+      range.collapse(false);
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+    return;
+  }
+  sel.removeAllRanges();
+  sel.addRange(range);
+  document.execCommand('insertHTML', false, `<a href="#/n/${esc(picked.id)}">${esc(headingOf(picked))}</a>&nbsp;`);
+}
+
+/** Lista de notas (sin las privadas) para elegir una; se filtra al escribir. */
+function pickNote() {
+  const self = current?.entry?.id;
+  const all = store
+    .getState()
+    .entries.filter((e) => e.id !== self)
+    .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+  return openModal({
+    title: 'Vincular una nota',
+    size: 'sm',
+    render(body, close) {
+      body.innerHTML = `
+        <div class="note-pick">
+          <input class="input" data-q placeholder="Busca por título o etiqueta" autocomplete="off" autofocus />
+          <ul class="note-pick-list" role="listbox"></ul>
+        </div>`;
+      const q = body.querySelector('[data-q]');
+      const list = body.querySelector('ul');
+      let shown = [];
+      let active = 0;
+      const paint = () => {
+        list.innerHTML = shown.length
+          ? shown
+              .map((e, i) => {
+                const info = entryInfo(e);
+                const day = e.date || (e.createdAt || '').slice(0, 10);
+                return `<li><button type="button" class="note-pick-item ${i === active ? 'on' : ''}" data-i="${i}" role="option">
+                  <span class="type-ic" ${tint(info.color)}>${icon(info.icon)}</span>
+                  <span class="note-pick-text"><b class="truncate">${esc(headingOf(e))}</b><small>${esc(info.short)}${day ? ` · ${esc(fmtShort(day))}` : ''}</small></span>
+                </button></li>`;
+              })
+              .join('')
+          : '<li class="note-pick-empty">No hay notas que coincidan.</li>';
+        list.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+      };
+      const filter = () => {
+        const words = fold(q.value).split(/\s+/).filter(Boolean);
+        shown = all
+          .filter((e) => {
+            const hay = fold(`${headingOf(e)} ${(e.tags || []).join(' ')}`);
+            return words.every((w) => hay.includes(w));
+          })
+          .slice(0, 50);
+        active = 0;
+        paint();
+      };
+      q.addEventListener('input', filter);
+      q.addEventListener('keydown', (ev) => {
+        if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+          ev.preventDefault();
+          active = Math.max(0, Math.min(shown.length - 1, active + (ev.key === 'ArrowDown' ? 1 : -1)));
+          paint();
+        } else if (ev.key === 'Enter') {
+          ev.preventDefault();
+          if (shown[active]) close(shown[active]);
+        }
+      });
+      list.addEventListener('click', (ev) => {
+        const b = ev.target.closest('[data-i]');
+        if (b) close(shown[+b.dataset.i]);
+      });
+      filter();
+    },
+  });
+}
+
 async function editLink(a, rte) {
+  if (noteIdOf(a)) return;
   const res = await linkDialog({ text: a.textContent, href: a.getAttribute('href'), editing: true });
   if (!res || !rte.isConnected) return;
   if (res.remove) a.replaceWith(...a.childNodes);

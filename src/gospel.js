@@ -2,6 +2,7 @@
 
 import { icon, esc } from './util.js';
 import { confirmDialog } from './ui.js';
+import { HYMNS, HYMN_BY_SLUG, hymnUrl } from './hymns.js';
 
 const SITE = 'https://www.churchofjesuschrist.org';
 const LANG = 'lang=spa';
@@ -147,8 +148,16 @@ const NOT_WORD_BEFORE = '(?<![\\p{L}\\p{N}])';
 
 // En las notas solo se enlazan referencias con capítulo y versículo, para no confundir texto normal
 const SCAN_RE = new RegExp(`${NOT_WORD_BEFORE}${BOOK_SRC}${VERSE_SRC}(?![\\p{L}\\p{N}])`, 'giu');
-// Un enlace de escritura creado por la app empieza siempre por el nombre de un libro
-const STARTS_WITH_BOOK = new RegExp(`^\\s*${BOOK_SRC}`, 'iu');
+// Lo que sigue a una cita en una cadena: «, 21» (otro versículo del mismo capítulo) o «; 3:9» (otro capítulo)
+const RANGE_SRC = `(?:\\s*[-–]\\s*(\\d{1,3}))?`;
+const NEXT_CHAPTER_RE = new RegExp(`^(\\s*[;,]\\s*)(\\d{1,3})\\s*:\\s*(\\d{1,3})${RANGE_SRC}(?![\\p{L}\\p{N}:])`, 'u');
+const NEXT_VERSE_RE = new RegExp(`^(\\s*,\\s*)(\\d{1,3})${RANGE_SRC}(?![\\p{L}\\p{N}:])`, 'u');
+// «Himno 85», «himno n.º 85», «Himnos, 85», «himno #85»
+const HYMN_SRC = `himnos?\\s*,?\\s*(?:(?:n\\.?\\s*[º°o]\\.?|nro\\.?|núm(?:ero)?\\.?|#)\\s*)?(\\d{1,3})`;
+const HYMN_RE = new RegExp(`${NOT_WORD_BEFORE}${HYMN_SRC}(?![\\p{L}\\p{N}])`, 'giu');
+// Enlaces que crea la app solos: su texto es exactamente una cita, un número de una cadena o un himno
+const AUTO_SCRIPTURE_TEXT = new RegExp(`^\\s*(?:${BOOK_SRC}${VERSE_SRC}|\\d{1,3}(?:\\s*:\\s*\\d{1,3})?${RANGE_SRC})\\s*$`, 'iu');
+const AUTO_HYMN_TEXT = new RegExp(`^\\s*${HYMN_SRC}\\s*$`, 'iu');
 const QUERY_RE = new RegExp(`^\\s*${BOOK_SRC}(?:(\\d{1,3})(?:\\s*:\\s*(\\d{1,3})(?:\\s*[-–]\\s*(\\d{1,3}))?)?)?\\s*$`, 'iu');
 
 function buildRef(book, ch, v, v2) {
@@ -169,9 +178,39 @@ export function parseReference(text) {
   return book ? buildRef(book, m[2], m[3], m[4]) : null;
 }
 
-function refFromMatch(m) {
-  const book = BY_ALIAS.get(fold(m[1]));
-  return book ? buildRef(book, m[2], m[3], m[4]) : null;
+/**
+ * Todas las referencias de un texto, en orden: citas («Isaías 1:2–4, 21; 3:9» da tres enlaces: «Isaías 1:2–4»,
+ * «21» y «3:9») e himnos («Himno 85»). Cada una: { index, text, url }.
+ */
+export function scanRefs(text) {
+  const found = [];
+  for (const m of text.matchAll(SCAN_RE)) {
+    const book = BY_ALIAS.get(fold(m[1]));
+    if (!book) continue;
+    found.push({ index: m.index, text: m[0], url: buildRef(book, m[2], m[3], m[4]).url });
+    // Sigue la cadena mientras haya «, versículo» o «; capítulo:versículo»
+    let ch = m[2];
+    let pos = m.index + m[0].length;
+    for (;;) {
+      const rest = text.slice(pos);
+      const c = NEXT_CHAPTER_RE.exec(rest);
+      const v = !c && NEXT_VERSE_RE.exec(rest);
+      const n = c || v;
+      if (!n) break;
+      const start = pos + n[1].length;
+      const linkText = n[0].slice(n[1].length);
+      const url = c ? buildRef(book, (ch = c[2]), c[3], c[4]).url : buildRef(book, ch, v[2], v[3]).url;
+      found.push({ index: start, text: linkText, url });
+      pos += n[0].length;
+    }
+  }
+  for (const m of text.matchAll(HYMN_RE)) {
+    const h = HYMNS.get(Number(m[1]));
+    if (h) found.push({ index: m.index, text: m[0], url: hymnUrl(h) });
+  }
+  // Sin solapes (una cita dentro de otra no puede pasar, pero por si acaso), en orden de aparición
+  found.sort((a, b) => a.index - b.index);
+  return found.filter((r, i) => !i || r.index >= found[i - 1].index + found[i - 1].text.length);
 }
 
 function makeLink(url, text) {
@@ -194,11 +233,9 @@ export function linkifyRefs(root) {
     const text = node.textContent;
     const frag = document.createDocumentFragment();
     let last = 0;
-    for (const m of text.matchAll(SCAN_RE)) {
-      const ref = refFromMatch(m);
-      if (!ref) continue;
-      frag.append(text.slice(last, m.index), makeLink(ref.url, m[0]));
-      last = m.index + m[0].length;
+    for (const r of scanRefs(text)) {
+      frag.append(text.slice(last, r.index), makeLink(r.url, r.text));
+      last = r.index + r.text.length;
     }
     if (!last) continue;
     frag.append(text.slice(last));
@@ -220,13 +257,69 @@ export function linkifyUrls(root) {
     const frag = document.createDocumentFragment();
     let last = 0;
     for (const m of text.matchAll(URL_RE)) {
-      frag.append(text.slice(last, m.index), makeLink(m[0], m[0]));
+      frag.append(text.slice(last, m.index), makeLink(m[0], urlLabel(m[0])));
       last = m.index + m[0].length;
     }
     if (!last) continue;
     frag.append(text.slice(last));
     node.replaceWith(frag);
   }
+}
+
+// ---------- Nombres legibles para direcciones ----------
+
+const BY_SLUG = new Map(BOOKS.map((b) => [b.slug, b]));
+const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const monthYear = (y, m) => (y && m && MONTHS[+m - 1] ? `${MONTHS[+m - 1]} de ${y}` : y || '');
+
+/** «alma-y-la-fe_2» → «Alma y la fe 2». */
+function humanize(segment) {
+  let s = segment;
+  try {
+    s = decodeURIComponent(segment);
+  } catch {}
+  s = s.replace(/\.(html?|php|aspx?)$/i, '').replace(/[-_+]+/g, ' ').trim();
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : '';
+}
+
+/**
+ * Un nombre que se pueda leer en lugar de la dirección: «Alma 32:21», «Himno 40: Qué firmes cimientos»,
+ * «Conferencia General, octubre de 2014», «es.wikipedia.org › Fe»…
+ */
+export function urlLabel(href) {
+  let u;
+  try {
+    u = new URL(href);
+  } catch {
+    return href;
+  }
+  const host = u.hostname.replace(/^www\./, '');
+  const parts = u.pathname.split('/').filter(Boolean);
+  if (host === 'churchofjesuschrist.org') {
+    const [, kind, a, b, c] = parts; // study/<kind>/…
+    if (parts[0] === 'study' && kind === 'scriptures') {
+      const book = BY_SLUG.get(b);
+      if (book) {
+        const ids = /^p(\d+)(?:-p(\d+))?$/.exec(u.searchParams.get('id') || '');
+        return buildRef(book, c, ids?.[1], ids?.[2]).label;
+      }
+      const vol = VOLUMES.find((v) => v.path === a);
+      return vol ? vol.label : 'Escrituras';
+    }
+    if (parts[0] === 'study' && kind === 'manual' && a === 'hymns') {
+      const h = HYMN_BY_SLUG.get(b);
+      return h ? `Himno ${h.num}: ${h.title}` : 'Himnos';
+    }
+    if (parts[0] === 'study' && kind === 'general-conference') return a ? `Conferencia General, ${monthYear(a, b)}` : 'Conferencia General';
+    if (parts[0] === 'study' && kind === 'liahona') return a ? `Liahona, ${monthYear(a, b)}` : 'Liahona';
+    if (parts[0] === 'study' && kind === 'come-follow-me') return 'Ven, sígueme';
+    const section = SECTIONS.find((s) => s.path === kind);
+    return section ? section.label : 'Biblioteca del Evangelio';
+  }
+  if (/(^|\.)youtube\.com$|^youtu\.be$/.test(host)) return 'Video de YouTube';
+  const last = parts.length ? humanize(parts[parts.length - 1]) : '';
+  const label = last && !/^\d+$/.test(last) && last.length <= 60 ? `${host} › ${last}` : host;
+  return label;
 }
 
 /** Una sola dirección web (lo que se copia con «Compartir → Copiar enlace»). */
@@ -244,15 +337,22 @@ export const librarySearchUrl = searchUrl;
 export function resolveLinkTarget(text) {
   const t = (text || '').trim();
   if (!t) return null;
-  if (/^(https?:|mailto:)/i.test(t)) return { kind: 'url', url: t };
-  if (/^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(t)) return { kind: 'url', url: `https://${t}` };
+  if (/^mailto:/i.test(t)) return { kind: 'url', url: t };
+  if (/^https?:/i.test(t)) return { kind: 'url', url: t, label: urlLabel(t) };
+  if (/^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(t)) return { kind: 'url', url: `https://${t}`, label: urlLabel(`https://${t}`) };
+  const hymn = AUTO_HYMN_TEXT.exec(t);
+  const h = hymn && HYMNS.get(Number(hymn[1]));
+  if (h) return { kind: 'hymn', url: hymnUrl(h), label: `Himno ${h.num}: ${h.title}` };
   const ref = parseReference(t);
   if (ref) return { kind: 'ref', url: ref.url, label: ref.label };
   return { kind: 'search', url: searchUrl(t), label: t };
 }
 
 export const isLibraryUrl = (url) => url.startsWith(`${SITE}/`);
-const isRefLink = (a) => a.href.startsWith(`${SITE}/study/scriptures/`) && STARTS_WITH_BOOK.test(a.textContent);
+/** Enlace creado por la app sola (cita o himno): se puede rehacer al editar el texto. Los hechos a mano no se tocan. */
+const isRefLink = (a) =>
+  (a.href.startsWith(`${SITE}/study/scriptures/`) && AUTO_SCRIPTURE_TEXT.test(a.textContent)) ||
+  (a.href.startsWith(`${SITE}/study/manual/hymns/`) && AUTO_HYMN_TEXT.test(a.textContent));
 
 /** Bloque (párrafo, elemento de lista…) donde está el cursor. */
 function blockOf(node, root) {
@@ -297,8 +397,8 @@ export function refreshRefsAtCaret(root) {
   const block = blockOf(sel.anchorNode, root);
   const links = [...block.querySelectorAll('a[href]')].filter(isRefLink);
   const text = block.textContent;
-  if (!links.length && !/\d\s*:\s*\d/.test(text)) return;
-  const wanted = [...text.matchAll(SCAN_RE)].map((m) => { const r = refFromMatch(m); return r && `${m[0]}|${r.url}`; }).filter(Boolean);
+  if (!links.length && !/\d\s*:\s*\d|himno/i.test(text)) return;
+  const wanted = scanRefs(text).map((r) => `${r.text}|${r.url}`);
   const current = links.map((a) => `${a.textContent}|${a.href}`);
   if (wanted.join('\n') === current.join('\n')) return;
   const offset = caretOffset(block, sel);
