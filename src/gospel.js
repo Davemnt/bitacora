@@ -2,7 +2,7 @@
 
 import { icon, esc } from './util.js';
 import { confirmDialog } from './ui.js';
-import { HYMNS, HYMN_BY_SLUG, hymnUrl } from './hymns.js';
+import { HYMNS, HYMN_BY_PATH, OLD_PATH, NEW_PATH, hymnUrl } from './hymns.js';
 
 const SITE = 'https://www.churchofjesuschrist.org';
 const LANG = 'lang=spa';
@@ -153,7 +153,7 @@ const RANGE_SRC = `(?:\\s*[-–]\\s*(\\d{1,3}))?`;
 const NEXT_CHAPTER_RE = new RegExp(`^(\\s*[;,]\\s*)(\\d{1,3})\\s*:\\s*(\\d{1,3})${RANGE_SRC}(?![\\p{L}\\p{N}:])`, 'u');
 const NEXT_VERSE_RE = new RegExp(`^(\\s*,\\s*)(\\d{1,3})${RANGE_SRC}(?![\\p{L}\\p{N}:])`, 'u');
 // «Himno 85», «himno n.º 85», «Himnos, 85», «himno #85»
-const HYMN_SRC = `himnos?\\s*,?\\s*(?:(?:n\\.?\\s*[º°o]\\.?|nro\\.?|núm(?:ero)?\\.?|#)\\s*)?(\\d{1,3})`;
+const HYMN_SRC = `himnos?\\s*,?\\s*(?:(?:n\\.?\\s*[º°o]\\.?|nro\\.?|núm(?:ero)?\\.?|#)\\s*)?(\\d{1,4})`;
 const HYMN_RE = new RegExp(`${NOT_WORD_BEFORE}${HYMN_SRC}(?![\\p{L}\\p{N}])`, 'giu');
 // Enlaces que crea la app solos: su texto es exactamente una cita, un número de una cadena o un himno
 const AUTO_SCRIPTURE_TEXT = new RegExp(`^\\s*(?:${BOOK_SRC}${VERSE_SRC}|\\d{1,3}(?:\\s*:\\s*\\d{1,3})?${RANGE_SRC})\\s*$`, 'iu');
@@ -306,9 +306,9 @@ export function urlLabel(href) {
       const vol = VOLUMES.find((v) => v.path === a);
       return vol ? vol.label : 'Escrituras';
     }
-    if (parts[0] === 'study' && kind === 'manual' && a === 'hymns') {
-      const h = HYMN_BY_SLUG.get(b);
-      return h ? `Himno ${h.num}: ${h.title}` : 'Himnos';
+    if (parts[0] === 'study' && [OLD_PATH, NEW_PATH].includes(`${kind}/${a}`)) {
+      const h = HYMN_BY_PATH.get(`${kind}/${a}/${b}`);
+      return h ? `Himno ${h.num}: ${h.title}` : kind === 'music' ? 'Himnos para el hogar y la Iglesia' : 'Himnos';
     }
     if (parts[0] === 'study' && kind === 'general-conference') return a ? `Conferencia General, ${monthYear(a, b)}` : 'Conferencia General';
     if (parts[0] === 'study' && kind === 'liahona') return a ? `Liahona, ${monthYear(a, b)}` : 'Liahona';
@@ -352,7 +352,7 @@ export const isLibraryUrl = (url) => url.startsWith(`${SITE}/`);
 /** Enlace creado por la app sola (cita o himno): se puede rehacer al editar el texto. Los hechos a mano no se tocan. */
 const isRefLink = (a) =>
   (a.href.startsWith(`${SITE}/study/scriptures/`) && AUTO_SCRIPTURE_TEXT.test(a.textContent)) ||
-  (a.href.startsWith(`${SITE}/study/manual/hymns/`) && AUTO_HYMN_TEXT.test(a.textContent));
+  ((a.href.startsWith(`${SITE}/study/${OLD_PATH}/`) || a.href.startsWith(`${SITE}/study/${NEW_PATH}/`)) && AUTO_HYMN_TEXT.test(a.textContent));
 
 /** Bloque (párrafo, elemento de lista…) donde está el cursor. */
 function blockOf(node, root) {

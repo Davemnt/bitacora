@@ -1,5 +1,7 @@
-// Himnos (himnario en español, números 1–209): número;dirección en la Biblioteca;título.
-// Sacado del índice de churchofjesuschrist.org/study/manual/hymns?lang=spa (diciembre de 2026).
+// Himnos en español: número;dirección en la Biblioteca;título.
+// - 1–209: himnario «Himnos» (churchofjesuschrist.org/study/manual/hymns?lang=spa).
+// - 1001 en adelante: «Himnos para el hogar y la Iglesia» (study/music/hymns-for-home-and-church?lang=spa),
+//   que se van publicando por partes. Actualizado en diciembre de 2026 (1001–1078 y 1201–1212).
 
 const RAW = `
 1;the-morning-breaks;Ya rompe el alba
@@ -213,13 +215,117 @@ const RAW = `
 209;ye-elders-of-israel-men;Oh élderes de Israel (Hombres)
 `;
 
-export const HYMNS = new Map(
-  RAW.trim().split('\n').map((line) => {
-    const [num, slug, title] = line.split(';');
-    return [Number(num), { num: Number(num), slug, title }];
-  }),
-);
+// Himnos para el hogar y la Iglesia (los nuevos). Al publicarse más, se añaden aquí.
+const RAW_NEW = `
+1001;come-thou-fount-of-every-blessing;Fuente de mis bendiciones
+1002;when-the-savior-comes-again;Cuando vuelva el Salvador
+1003;it-is-well-with-my-soul;Reina paz en mi ser
+1004;i-will-walk-with-jesus;Andaré con Cristo
+1005;his-eye-is-on-the-sparrow;Él cuida de las aves
+1006;think-a-sacred-song;En tu corazón entona una canción
+1007;as-bread-is-broken;En Ti pensamos
+1008;bread-of-life-living-water;Agua viva, pan de vida
+1009;gethsemane;Getsemaní
+1010;amazing-grace;Sublime gracia
+1011;holding-hands-around-the-world;Somos niños, de la mano del Señor
+1012;anytime-anywhere;En cualquier ocasión
+1013;gods-gracious-love;Dios me da Su gracia
+1014;my-shepherd-will-supply-my-need;Mi buen pastor es Jehová
+1015;oh-the-deep-deep-love-of-jesus;Oh, cuán pleno, cuán profundo
+1016;behold-the-wounds-in-jesus-hands;Mirad las marcas de Jesús
+1017;this-is-the-christ;El Cristo es
+1018;come-lord-jesus;Ven, oh, Cristo
+1019;to-love-like-thee;Amar igual que Tú
+1020;softly-and-tenderly-jesus-is-calling;Tiernamente Jesús hoy nos llama
+1021;i-know-that-my-savior-loves-me;Cristo me ama, lo sé
+1022;faith-in-every-footstep;Con fe en cada paso
+1023;standing-on-the-promises;Firme en las promesas
+1024;i-have-faith-in-the-lord-jesus-christ;Tengo fe en Jesús, mi Señor
+1025;take-my-heart-and-let-it-be-consecrated;Hoy te doy mi corazón
+1026;holy-places;Lugares santos
+1027;welcome-home;Soy bienvenido a Su hogar
+1028;this-little-light-of-mine;Mi pequeña luz
+1029;i-cant-count-them-all;Los dones que el Padre derrama
+1030;close-as-a-quiet-prayer;Dios siempre cerca está
+1031;come-hear-the-word-the-lord-has-spoken;Venid, oíd la voz de Cristo
+1032;look-unto-christ;Mirad a Cristo
+1033;oh-how-great-is-our-joy;Placentero nos es trabajar
+1034;im-a-pioneer-too;Soy pionero también
+1035;as-i-keep-the-sabbath-day;Honraré Su día
+1036;read-the-book-of-mormon-and-pray;El Libro de Mormón leeré
+1037;im-gonna-live-so-god-can-use-me;Vivir, servir, orar y cantar
+1038;the-lords-my-shepherd;Es Jehová mi buen pastor
+1039;because;Es gracias al Señor
+1040;his-voice-as-the-sound;Prevalece Su voz
+1041;o-lord-who-gave-thy-life-for-me;Por mí la vida diste Tú
+1042;thou-gracious-god-whose-mercy-lends;Clemente Dios, hoy cual ayer
+1043;help-us-remember;Oh, Redentor, rogamos Tu perdón
+1044;how-did-the-savior-minister;Así nos ministró Cristo
+1045;jesus-is-the-way;La senda es Jesús
+1046;can-you-count-the-stars-in-heaven;¿Puedes tú contar los astros?
+1047;he-cares-for-me;Dios me conoce
+1048;our-prayer-to-thee;A Ti oramos
+1049;joseph-prayed-in-faith;José oró con fe
+1050;stand-by-me;Ven a mí
+1051;this-day-is-a-good-day-lord;Señor, un buen día es hoy
+1052;joyfully-bound;¡Oh, qué gozo nos da!
+1053;my-covenants;Mis convenios
+1054;when-i-am-baptized;Al bautizarme a Cristo seguiré
+1055;the-power-of-the-holy-ghost;El poder del Santo Espíritu
+1056;elijah-and-the-still-small-voice;Elías y la suave voz
+1057;jesus-is-my-shepherd;Mi pastor es Cristo
+1058;my-song-in-the-night;Mi canto en la noche
+1059;this-is-my-fathers-world;El mundo es de Dios
+1060;build-an-ark;Un arca construiré
+1061;love-will-bless-our-home;Cuán dulce hogar de amor
+1062;lord-accept-our-humble-fast;Nuestro ayuno, oh, Señor
+1063;peace-peace-be-still;Paz, paz te doy
+1064;great-is-thy-faithfulness;Fiel eres Tú, mi Dios
+1065;isaiah-said;Nos enseñó Isaías
+1066;fight-the-good-fight;La buena batalla
+1067;its-joyful-to-live-the-gospel;Qué gozo da el evangelio
+1068;to-god-be-the-glory;Dad glorias a Dios
+1069;speak-to-us-lord;Habla, Señor
+1070;the-miracle;El milagro
+1071;what-god-calls-us-to;Esto es lo que pide Dios
+1072;when-i-survey-the-wondrous-cross;Cuando la cruz contemplo yo
+1073;be-thou-my-vision;Sé Tú mi visión
+1074;our-savior-brings-us-joy;Qué gozo da el Salvador
+1075;jesus-is-the-strength-of-youth;Mi fortaleza es Jesús
+1076;how-i-love-the-house-of-god;Amo el templo de mi Dios
+1077;gods-armor;La armadura de Dios
+1078;seek-peace;Su paz buscar
+1201;hail-the-day-that-sees-him-rise;Gloria al día de redención
+1202;he-is-born-the-divine-christ-child;El divino Jesús nació
+1203;what-child-is-this;¿Qué niño es este?
+1204;star-bright;Estrella de luz
+1205;let-easter-anthems-ring;En Pascua himnos entonad
+1206;were-you-there;¿Viste tú?
+1207;still-still-still;Paz, paz, paz
+1208;go-tell-it-on-the-mountain;¡Ve! Dilo en las montañas
+1209;little-baby-in-a-manger;Pequeñito en pesebre
+1210;long-ago-within-a-garden;Tiempo atrás, en un jardín
+1211;o-come-o-come-emmanuel;Oh, ven, oh, ven, Emanuel
+1212;a-quiet-night;Tranquila noche en Belén
+`;
 
-export const HYMN_BY_SLUG = new Map([...HYMNS.values()].map((h) => [h.slug, h]));
+const SITE = 'https://www.churchofjesuschrist.org/study';
+export const OLD_PATH = 'manual/hymns';
+export const NEW_PATH = 'music/hymns-for-home-and-church';
 
-export const hymnUrl = (h) => `https://www.churchofjesuschrist.org/study/manual/hymns/${h.slug}?lang=spa`;
+const parse = (raw, path) =>
+  raw
+    .trim()
+    .split('\n')
+    .map((line) => {
+      const [num, slug, title] = line.split(';');
+      return { num: Number(num), slug, title, path };
+    });
+
+/** Por número: 85 → «El día santo del Señor», 1009 → «Getsemaní». */
+export const HYMNS = new Map([...parse(RAW, OLD_PATH), ...parse(RAW_NEW, NEW_PATH)].map((h) => [h.num, h]));
+
+/** Por dirección («manual/hymns/how-firm-a-foundation»), para dar nombre a un enlace pegado. */
+export const HYMN_BY_PATH = new Map([...HYMNS.values()].map((h) => [`${h.path}/${h.slug}`, h]));
+
+export const hymnUrl = (h) => `${SITE}/${h.path}/${h.slug}?lang=spa`;
